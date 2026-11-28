@@ -20,6 +20,9 @@ export const PROFESSIONS = {
   cuoco: { name: 'Cuoco', color: '#e8e8e0', main: { cucina: [6, 8], agricoltura: [1, 2] } },
   cacciatore: { name: 'Cacciatore', color: '#7a5a3a', main: { caccia: [6, 8], esplorazione: [3, 4] } },
   esploratore: { name: 'Esploratore', color: '#3a8a8a', main: { esplorazione: [6, 8], caccia: [2, 3] } },
+  boscaiolo: { name: 'Boscaiolo', color: '#4a7a3a', main: { falegnameria: [6, 8], costruzione: [2, 3] } },
+  minatore: { name: 'Minatore', color: '#7a7a8a', main: { muratura: [6, 8], meccanica: [2, 3], costruzione: [2, 3] } },
+  combattente: { name: 'Combattente', color: '#6a3a3a', main: { combattimento: [6, 8], caccia: [1, 3] } },
   artigiano: { name: 'Artigiano', color: '#9a5a9a', main: { artigianato: [6, 8], costruzione: [3, 3] } },
 };
 

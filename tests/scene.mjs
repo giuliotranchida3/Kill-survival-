@@ -1,0 +1,25 @@
+import { createRequire } from 'node:module'; const { chromium } = createRequire(import.meta.url)('playwright');
+import fs from 'node:fs'; import { serve } from './serve.mjs';
+const out = process.argv[2] || '/tmp/shots/'; fs.mkdirSync(out, { recursive: true });
+const srv = await serve(8128); const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 430, height: 860 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+const page = await ctx.newPage(); const errs = []; page.on('pageerror', (e) => errs.push(e.message + '\n' + e.stack));
+await page.goto('http://localhost:8128/index.html'); await page.waitForTimeout(800);
+await page.click('text=Nuova partita'); await page.fill('input[inputmode=numeric]', '4242'); await page.click('text=Inizia'); await page.waitForTimeout(600);
+await page.evaluate(async () => {
+  const { placeBuilding, checkPlace } = await import('/src/sim/construction.js'); const E = await import('/src/sim/enemies.js');
+  const a = window.__app, g = a.game; g.speed = 0; g.stage = 3; g.noThreats = false; a.hud.toasts.innerHTML = '';
+  const put = (type, rot = 0) => { for (let y = 29; y < 52; y++) for (let x = 26; x < 54; x++) if (!(x > 31 && x < 49 && y > 33 && y < 48) && checkPlace(g, type, x, y, rot).ok) return placeBuilding(g, type, x, y, rot, { free: true, built: true, silent: true }); };
+  const bl = {}; for (const t of ['mine', 'sawmill', 'infirmary', 'workshop', 'barracks', 'prison', 'command', 'generator', 'solar', 'wind', 'biomass', 'tower', 'turret', 'trap', 'wall_concrete', 'wall_reinforced', 'fence_metal', 'barricade', 'well', 'cistern', 'house_prefab', 'kitchen_wood', 'bathroom']) bl[t] = put(t);
+  g.stock.res.ammo = 60; g.stock.res.weapons = 3; for (const s of g.survivors.slice(0, 2)) E.equipGuard(g, s, true);
+  const c = g.world.center; E.spawnEnemy(g, 'zombie', c.x - 9, c.y + 9); E.spawnEnemy(g, 'zombie', c.x - 8, c.y + 10); E.spawnEnemy(g, 'mutant', c.x + 10, c.y + 9); E.spawnEnemy(g, 'raider', c.x + 8, c.y + 11);
+  const m = bl.mine; if (m) m.staff = [g.survivors[2].id]; const w = bl.sawmill; if (w) w.fire = 1;
+  g.visitors.push({ id: g.nextId++, person: JSON.parse(JSON.stringify(g.survivors[3])), kind: 'normale', honesty: 'ok', hint: '', t0: 0, expire: 1e9, x: 39.8, y: 46.4 });
+  window.__bl = bl; a.cam.zoom = 0.85; a.cam.centerOnGrid(40, 44);
+});
+await page.waitForTimeout(500); await page.screenshot({ path: out + 'scene1.png' });
+await page.evaluate(() => { const a = window.__app, g = a.game; g.clock.t = Math.floor(g.clock.t / 420) * 420 + 22.5 * 17.5; g.speed = 1; a.cam.zoom = 1.1; });
+await page.waitForTimeout(3000); await page.screenshot({ path: out + 'scene2-night.png' });
+await page.evaluate(() => { const a = window.__app, g = a.game; g.speed = 0; const b = window.__bl; a.cam.zoom = 1.5; const t = b.tower || b.mine; a.cam.centerOnGrid(t.x, t.y); });
+await page.waitForTimeout(300); await page.screenshot({ path: out + 'scene3-close.png' });
+console.log(errs.join('\n') || 'no errors'); await browser.close(); srv.close();

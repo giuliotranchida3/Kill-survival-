@@ -1,6 +1,6 @@
 // Costanti globali di gioco
 export const CFG = {
-  VERSION: 2,
+  VERSION: 3,
   MAP_W: 80,
   MAP_H: 80,
   STEP: 0.1,               // passo fisso della simulazione (secondi simulati)

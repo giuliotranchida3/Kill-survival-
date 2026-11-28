@@ -5,6 +5,7 @@ import { Renderer } from './render/renderer.js';
 import { Controller } from './ui/controller.js';
 import { HUD } from './ui/hud.js';
 import { Panels } from './ui/panels.js';
+import './ui/panels2.js';
 import { h, $, ask, notice } from './ui/dom.js';
 import { saveGame, loadGame, lastSlot, loadSettings, saveSettings, listSaves } from './core/save.js';
 
@@ -46,6 +47,8 @@ addEventListener('resize', resize); resize();
 function startGame(g, fresh) {
   app.game = g; app.mode = 'game'; app.paused = false; app.lastSave = performance.now();
   app.ctrl.setGame(g); view.selection = null;
+  g.bus.on('decision', (d) => { app.panels.decision(d); try { navigator.vibrate && navigator.vibrate([60, 40, 60]); } catch { /* */ } });
+  g.bus.on('knock', () => { try { navigator.vibrate && navigator.vibrate(40); } catch { /* */ } app.hud.toast('🚪 Qualcuno bussa al cancello — tocca l\'avviso in alto', 'warn'); });
   g.bus.on('over', () => app.panels.open('Fine della partita', h('div', { class: 'menulist' }, h('p', {}, 'Tutti i superstiti sono morti. La comunità si è estinta.'), h('button', { class: 'mbtn pri', onclick: () => app.toMenu() }, '🏠 Menu principale'))));
   g.bus.on('log', (l) => { if (l.kind !== 'info' || app.settings.toasts) app.hud.toast(l.text, l.kind); });
   $('#menu').hidden = true; $('#hud').hidden = false; app.panels.close();

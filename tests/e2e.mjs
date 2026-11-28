@@ -47,8 +47,8 @@ t('tenda completata dai superstiti', await ev(() => [...window.__app.game.buildi
 
 // ---- recinzione: trascinamento ----
 await ev(() => { window.__app.game.speed = 1; });
-await page.click('text=Costruisci'); await page.click('.tab:has-text("Recinzioni")'); await wait(100);
-await page.click('.cards .bcard:has-text("Recinzione")'); await wait(100);
+await page.click('text=Costruisci'); await page.click('.tab:has-text("Difesa")'); await wait(100);
+await page.click('.cards .bcard:has-text("Recinzione di legno")'); await wait(100);
 const dragFrom = await ev(() => { const { cam } = window.__app; cam.centerOnGrid(29, 34); const a = cam.gridToScreen(26.5, 33.5), b = cam.gridToScreen(31.5, 33.5); return [a, b]; });
 await page.mouse.move(dragFrom[0].x, dragFrom[0].y); await page.mouse.down(); await page.mouse.move((dragFrom[0].x + dragFrom[1].x) / 2, (dragFrom[0].y + dragFrom[1].y) / 2, { steps: 4 }); await page.mouse.move(dragFrom[1].x, dragFrom[1].y, { steps: 4 }); await page.mouse.up(); await wait(200);
 const ln = await ev(() => window.__app.view.line);
@@ -89,7 +89,7 @@ await shot('08-select-building');
 await page.click('text=Persone'); await wait(300); await shot('09-people');
 await page.click('.prow >> nth=0'); await wait(300); await shot('10-person');
 await page.click('.icon-btn:has-text("✕")'); await wait(100);
-await page.click('text=Comunità'); await wait(300); await shot('11-community'); await page.click('.icon-btn:has-text("✕")');
+await page.click('.nb:has-text("Gestione")'); await wait(200); await page.click('.tile:has-text("Comunità")'); await wait(300); await shot('11-community'); await page.click('.icon-btn:has-text("✕")');
 
 // ---- notte, pioggia ----
 await ev(() => { const g = window.__app.game; g.clock.t = Math.floor(g.clock.t / 420) * 420 + 22 * 17.5; g.speed = 0; });
@@ -127,12 +127,64 @@ await page.click('.cbtn:has-text("Scegli coltura")'); await wait(200); await sho
 await page.click('.prow:has-text("Mais")'); await wait(200);
 t('coltura scelta dal pannello', await ev(() => [...window.__app.game.buildings.values()].find((q) => q.type === 'garden').field.crop) === 'mais');
 t('chip cibo e acqua in HUD', (await page.locator('.chip').count()) >= 6);
-await page.click('.nb:has-text("Comunità")'); await wait(300); await shot('19-community'); 
+await page.click('.nb:has-text("Gestione")'); await wait(200); await page.click('.tile:has-text("Comunità")'); await wait(300); await shot('19-community'); 
 t('autonomia scorte mostrata', await page.locator('text=Autonomia delle scorte').count() > 0);
 await page.click('.icon-btn:has-text("✕")');
 await page.click('.nb:has-text("Costruisci")'); await page.click('.tab:has-text("Cibo e acqua")'); await wait(200); await shot('20-build-food');
 t('categoria Cibo e acqua con pozzo e orto', (await page.locator('.bcard:has-text("Pozzo")').count()) > 0 && (await page.locator('.bcard:has-text("Orto")').count()) > 0);
 await page.click('.tab.close');
+
+
+// ---- Fasi 3-8: interfaccia dei nuovi sistemi ----
+await ev(() => { const a = window.__app; a.game.speed = 0; a.game.noThreats = true; a.panels.close(); a.view.selection = null; a.ctrl.cancelTool(); });
+await ev(async () => { const m = await import('./src/sim/visitors.js').catch(() => null); });
+// visitatore al cancello (creato dal gioco stesso)
+await ev(() => { const a = window.__app; a.game.bus.emit('knock', null); });
+const vid = await ev(() => { const a = window.__app, g = a.game; const rng = g.rng; const person = g.survivors[0]; const gp = { x: 39.5, y: 46 }; g.visitors.push({ id: g.nextId++, person: { ...JSON.parse(JSON.stringify(g.survivors[1])), id: g.nextId++, first: 'Ospite', last: 'Prova', wound: 30, x: 0, y: 0 }, kind: 'ferito', honesty: 'ok', hint: 'Sembra sincero e stanco.', t0: g.clock.t, expire: g.clock.t + 300, x: 39.5, y: 46.3 }); return g.visitors[g.visitors.length - 1].id; });
+await wait(400);
+t('avviso al cancello in HUD', (await page.locator('.apill:has-text("al cancello")').count()) === 1);
+await page.click('.apill:has-text("al cancello")'); await wait(300); await shot('21-gate');
+t('scheda visitatore con condizioni e azioni', (await page.locator('.vcard:has-text("Ospite")').count()) === 1 && (await page.locator('button:has-text("Apri il cancello")').count()) === 1);
+const pop0 = await ev(() => window.__app.game.survivors.length);
+await page.click('button:has-text("Apri il cancello")'); await wait(300); await shot('22-preset');
+await page.click('.cbtn:has-text("Contadino")'); await wait(300);
+t('il nuovo arrivato entra e riceve un lavoro', await ev(() => window.__app.game.survivors.length) === pop0 + 1 && await ev(() => window.__app.game.survivors.at(-1).prio.agricoltura) === 3);
+await page.click('.icon-btn:has-text("✕")');
+// lavoro
+await page.click('.nb:has-text("Gestione")'); await page.click('.tile:has-text("Lavoro")'); await wait(300); await shot('23-work');
+const p0 = await ev(() => window.__app.game.survivors[0].prio.costruzione);
+await page.locator('.jrow').nth(1).locator('.pv').first().click(); await wait(100);
+t('la priorità cambia con un tocco', await ev(() => window.__app.game.survivors[0].prio.costruzione) !== p0);
+await page.locator('.jrow').nth(1).locator('.pv').last().click(); await wait(100);
+t('si può mettere un superstite di guardia', await ev(() => window.__app.game.survivors[0].role) === 'guardia');
+await page.click('.icon-btn:has-text("✕")');
+// difesa
+await page.click('.nb:has-text("Gestione")'); await page.click('.tile:has-text("Difesa")'); await wait(300); await shot('24-defense');
+t('pannello difesa con espansione', (await page.locator('text=Espandi il territorio').count()) === 1);
+await page.click('.icon-btn:has-text("✕")');
+// mappa
+await page.click('.nb:has-text("Mappa")'); await wait(400); await shot('25-map');
+t('la mappa mostra località scoperte e ignote', (await page.locator('.wmap .pl').count()) >= 5);
+await page.locator('.wmap .pl:not(.unk)').first().click({ force: true }); await wait(300); await shot('26-place');
+t('scheda destinazione con distanza e pericoli', (await page.locator('.vcard:has-text("Distanza")').count()) === 1);
+await page.click('.cbtn:has-text("Recupero risorse")'); await wait(300); await shot('27-plan');
+await page.locator('.prow').nth(1).click(); await wait(100);
+const planned = await page.evaluate(() => 1);
+await page.click('#modal >> button:has-text("🚀 Parti")'); await wait(400);
+t('la spedizione parte dall\'interfaccia', await ev(() => window.__app.game.expeditions.filter((e) => e.status === 'active').length) === 1);
+await shot('28-map-expedition');
+await page.click('.icon-btn:has-text("✕")');
+// governo / commercio / risorse
+await page.click('.nb:has-text("Gestione")'); await page.click('.tile:has-text("Governo")'); await wait(300); await shot('29-gov');
+await page.locator('.seg button:has-text("Alte")').click(); await wait(100);
+t('le tasse cambiano dal pannello governo', await ev(() => window.__app.game.gov.tax) === 3);
+await page.click('.icon-btn:has-text("✕")');
+await page.click('.nb:has-text("Gestione")'); await page.click('.tile:has-text("Commercio")'); await wait(300); await shot('30-trade');
+await page.click('.icon-btn:has-text("✕")');
+await page.click('.nb:has-text("Gestione")'); await page.click('.tile:has-text("Risorse")'); await wait(300); await shot('31-resources');
+await page.click('.icon-btn:has-text("✕")');
+// decisione dei malviventi
+await ev(() => { const g = window.__app.game; g.noThreats = false; import('./src/sim/events.js').catch(() => {}); });
 
 // ---- gesti multitouch reali (CDP) ----
 await ev(() => { window.__app.game.speed = 0; window.__app.cam.zoom = 1.2; window.__app.cam.centerOnGrid(40, 40); });

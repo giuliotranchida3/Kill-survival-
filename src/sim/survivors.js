@@ -4,6 +4,9 @@ import { FIRST_M, FIRST_F, LAST, PROFESSIONS, SKILLS, TRAITS, TRAIT_KEYS, PROBLE
 import { findPath } from './pathfinding.js';
 import { claimTask, releaseWorker, applyWork, taskLabel } from './tasks.js';
 import { nearestFree } from './construction.js';
+import { defaultPrio, onShift } from './jobs.js';
+import { needsCare, findInfirmary } from './medical.js';
+import { guardTick, guardPost } from './enemies.js';
 
 export function createSurvivor(g, opts = {}) {
   const rng = g.rng;
@@ -20,7 +23,8 @@ export function createSurvivor(g, opts = {}) {
     look: { skin: rng.int(0, 5), hair: rng.int(0, 5), style: rng.int(0, 3), scale: Math.round(rng.float(0.94, 1.06) * 100) / 100, shade: rng.int(0, 2) },
     problem: rng.pick(PROBLEMS), fear: rng.pick(FEARS), habit: rng.pick(HABITS),
     health: 100, fatigue: rng.int(5, 25), mood: 65, comfort: 0,
-    hunger: rng.int(5, 25), thirst: rng.int(5, 25), hygiene: rng.int(70, 100), bladder: rng.int(0, 30), sick: false, sickT: 0, cool: {}, use: null,
+    hunger: rng.int(5, 25), thirst: rng.int(5, 25), hygiene: rng.int(70, 100), bladder: rng.int(0, 30), sick: false, sickT: 0, illness: null, cool: {}, use: null,
+    wound: 0, bandaged: false, infected: false, armed: false, post: 0, patientOf: 0, discharge: false, away: 0, role: 'civile', shift: 'giorno', prio: defaultPrio(prof), faction: '',
     x: opts.x ?? 40.5, y: opts.y ?? 40.5, facing: 1, anim: rng.float(0, 6), state: 'idle', timer: rng.float(0.2, 1.5),
     path: [], pi: 0, goal: null, task: null, bed: null, inside: null, lying: false, workMul: 1, fatMul: 1, relations: [], exp: 0,
   };
@@ -53,7 +57,7 @@ function findService(g, s, kind) {
   return best;
 }
 function supplyOk(g, kind, b) {
-  if (kind === 'eat') return g.stock.get('food') >= 1;
+  if (kind === 'eat') return g.stock.get('food') >= (g.gov ? g.gov.rationFood() : 1);
   if (kind === 'drink') return g.stock.get('water') >= 1;
   if (kind === 'wash') return g.stock.get('water') >= ((b && b.def.serve.wash.water) || 2);
   return true;
@@ -77,7 +81,8 @@ function finishUse(g, s) {
   const u = s.use; const b = u.bid ? g.buildings.get(u.bid) : null;
   const sv = b && b.def.serve && b.def.serve[u.kind];
   if (u.kind === 'eat') {
-    if (g.stock.get('food') >= 1) { g.stock.res.food -= 1; s.hunger = Math.max(0, s.hunger - 35 * (u.raw ? 0.6 : sv ? sv.mul : 1)); s.comfort += (sv && sv.mood) || 1.5; s.ate = g.clock.t; }
+    const rf = g.gov ? g.gov.rationFood() : 1, rh = g.gov ? g.gov.rationHunger() : 1;
+    if (g.stock.get('food') >= rf) { g.stock.res.food -= rf; s.hunger = Math.max(0, s.hunger - 35 * rh * (u.raw ? 0.6 : sv ? sv.mul : 1)); s.comfort += (sv && sv.mood) || 1.5; s.ate = g.clock.t; }
     else s.cool.eat = g.clock.t + 25;
   } else if (u.kind === 'drink') {
     if (g.stock.get('water') >= 1) { g.stock.res.water -= 1; s.thirst = Math.max(0, s.thirst - 45 * (u.raw ? 0.8 : 1)); }
@@ -90,13 +95,18 @@ function finishUse(g, s) {
   }
   releaseUse(g, s); s.state = 'idle'; s.timer = 0.3; s.goal = null;
 }
+function nightFor(g, s) {
+  if (g.gov && g.gov.curfew && s.role !== 'guardia') { const h = g.clock.hour; if (h >= 19.5 || h < 5.5) return true; }   // coprifuoco: tutti a letto
+  if (s.shift === 'notte') { const h = g.clock.hour; return h >= 7 && h < 19; } return g.clock.isNight(); }
 function wantsSleep(g, s) {
-  const night = g.clock.isNight();
-  return (night && s.fatigue > 20) || s.fatigue >= 92;
+  if (s.patientOf && !s.discharge) return false;
+  return (nightFor(g, s) && s.fatigue > 20) || s.fatigue >= 92;
 }
 
 export function activityOf(g, s) {
   switch (s.state) {
+    case 'fight': return 'Combatte!';
+    case 'hide': return 'Si nasconde';
     case 'use': return USE_LABEL[s.use ? s.use.kind : 'eat'];
     case 'sleep': return s.inside ? 'Dorme in casa' : 'Dorme';
     case 'work': { const t = g.tasks.get(s.task); return t ? taskLabel(g, t) : 'Lavora'; }
@@ -104,11 +114,14 @@ export function activityOf(g, s) {
       if (!s.goal) return 'Cammina';
       if (s.goal.kind === 'task') { const t = g.tasks.get(s.task); return t ? `Va a: ${taskLabel(g, t).toLowerCase()}` : 'Cammina'; }
       if (s.goal.kind === 'need') return NEED_GO[s.goal.need];
+      if (s.goal.kind === 'flee') return 'Fugge al riparo';
+      if (s.goal.kind === 'patient') return 'Va in infermeria';
+      if (s.goal.kind === 'post') return 'Raggiunge il posto di guardia';
       if (s.goal.kind === 'bed') return 'Va a dormire';
       if (s.goal.kind === 'sleepspot') return 'Cerca un posto per dormire';
       return 'Passeggia';
     }
-    default: return 'Riposa';
+    default: return s.role === 'guardia' ? 'In guardia' : s.patientOf ? 'In cura' : 'Riposa';
   }
 }
 
@@ -168,12 +181,37 @@ function decide(g, s) {
   const need = needAction(g, s);
   const sleepy = wantsSleep(g, s);
   if (need && (need.ratio >= 1.3 || !sleepy) && goNeed(g, s, need.kind)) return;
+  if (!sleepy || need) { /* continua */ }
+  if (s.patientOf && !s.discharge) { const inf = g.buildings.get(s.patientOf); if (inf && inf.state === 'built') { if (goTo(g, s, inf, 'patient')) return; } else s.patientOf = 0; }
+  if (!s.patientOf && needsCare(s) && !sleepy) { const inf = findInfirmary(g, s); if (inf && goTo(g, s, inf, 'patient')) return; }
   if (sleepy && s.bladder >= 40 && !(s.cool.toilet > g.clock.t) && goNeed(g, s, 'toilet')) return;
   if (sleepy) return goSleep(g, s);
+  if (s.role === 'guardia') {
+    if (onShift(g, s) || g.enemies.length) {
+      const post = guardPost(g, s) || g.nearestBuilding('gate_wood', s.x, s.y) || g.nearestBuilding('gate_metal', s.x, s.y);
+      if (post && Math.hypot(post.x + 0.5 - s.x, post.y + 0.5 - s.y) > 2.4 && goTo(g, s, post, 'post')) return;
+      s.timer = g.rng.float(2, 4); return;
+    }
+  }
   const c = claimTask(g, s);
   if (c) { setPath(s, c.path, { kind: 'task', tid: c.task.id }); if (!c.path.length) arrive(g, s); return; }
+  for (const b of g.buildings.values()) if (b.staff && b.staff.includes(s.id) && onShift(g, s)) { s.timer = 0.6; return; }   // il personale resta al posto di lavoro
   if (!chooseWander(g, s)) s.timer = g.rng.float(1.5, 3);
   else s.timer = 0;
+}
+
+function goTo(g, s, b, kind) {
+  stopTask(g, s);
+  const path = findPath(g.world, Math.floor(s.x), Math.floor(s.y), { x: b.x, y: b.y, w: b.w, h: b.h, mode: 'adj' });
+  if (!path) return false;
+  setPath(s, path, { kind, bid: b.id }); if (!path.length) arrive(g, s); return true;
+}
+function threatNear(g, s, r) { for (const e of g.enemies) if ((e.x - s.x) ** 2 + (e.y - s.y) ** 2 < r * r) return true; return false; }
+function startFlee(g, s) {
+  let best = null, bd = 1e9;
+  for (const b of g.buildings.values()) { if (b.state !== 'built' || b.def.flat || b.def.walk || !(b.def.shelter > 0)) continue; const d = Math.abs(b.x - s.x) + Math.abs(b.y - s.y); if (d < bd) { bd = d; best = b; } }
+  if (!best) return false;
+  releaseUse(g, s); return goTo(g, s, best, 'flee');
 }
 
 function arrive(g, s) {
@@ -184,6 +222,13 @@ function arrive(g, s) {
     if (!t) { s.state = 'idle'; s.timer = 0; return; }
     s.state = 'work'; s.workT = 0;
     const dx = t.x + t.w / 2 - s.x; if (Math.abs(dx) > 0.1) s.facing = dx > 0 ? 1 : -1;
+  } else if (goal.kind === 'flee') {
+    s.inside = goal.bid; s.state = 'hide'; s.goal = null; return;
+  } else if (goal.kind === 'patient') {
+    const b = g.buildings.get(goal.bid); if (!b) { s.state = 'idle'; return; }
+    s.patientOf = b.id; s.discharge = false; fallAsleep(g, s, b.id); return;
+  } else if (goal.kind === 'post') {
+    s.state = 'idle'; s.timer = g.rng.float(2, 4); s.goal = null; return;
   } else if (goal.kind === 'need') {
     if (!s.use) { s.state = 'idle'; s.timer = 0; return; }
     s.state = 'use'; s.use.t = 0; s.goal = null; return;
@@ -204,6 +249,7 @@ function move(g, s, dt) {
   if (g.world.pcost[idx] === 0) { // percorso bloccato: ricalcola
     const goal = s.goal; let tgt = null;
     if (goal && goal.kind === 'task') { const t = g.tasks.get(s.task); if (t) tgt = { x: t.x, y: t.y, w: t.w, h: t.h, mode: 'adj' }; }
+    else if (goal && (goal.kind === 'flee' || goal.kind === 'patient' || goal.kind === 'post')) { const b = g.buildings.get(goal.bid); if (b) tgt = { x: b.x, y: b.y, w: b.w, h: b.h, mode: 'adj' }; }
     else if (goal && goal.kind === 'need') { const b = g.buildings.get(goal.bid); if (b) tgt = { x: b.x, y: b.y, w: b.w, h: b.h, mode: 'adj' }; }
     else if (goal && goal.kind === 'bed') { const b = g.buildings.get(goal.bid); if (b) tgt = b.def.walk ? { x: b.x, y: b.y, mode: 'tile' } : { x: b.x, y: b.y, w: b.w, h: b.h, mode: 'adj' }; }
     const np = tgt && findPath(g.world, Math.floor(s.x), Math.floor(s.y), tgt);
@@ -223,11 +269,13 @@ function move(g, s, dt) {
 }
 
 export function updateSurvivor(g, s, dt) {
+  if (s.away) return;
+  if (s.shootT > 0) s.shootT -= dt;
   const k = dt / HOUR, sleeping = s.state === 'sleep', working = s.state === 'work';
   // --- bisogni ---
   let fatRate;
   if (sleeping) { const q = s.sleepQ || 0; fatRate = -(6 + 9 * q); }
-  else if (working) fatRate = 8 * s.fatMul;
+  else if (working) fatRate = 8 * s.fatMul * (g.gov ? g.gov.fatMul() : 1);
   else if (s.state === 'walk') fatRate = 4 * s.fatMul;
   else fatRate = 2.5 * s.fatMul;
   s.fatigue = Math.max(0, Math.min(100, s.fatigue + fatRate * k));
@@ -241,25 +289,46 @@ export function updateSurvivor(g, s, dt) {
     g.warnOnce('toilet', `${s.first} non ha trovato un bagno: servono latrine!`);
   }
   // malattia
-  if (!s.sick) { const p = (s.hygiene < 20 ? 0.1 : 0) + (g.filth > 3 ? 0.03 : 0); if (p && g.rng.chance(p * k)) { s.sick = true; s.sickT = 0; g.log(`${s.first} ${s.last} si è ammalato (scarsa igiene).`, 'warn'); } }
-  else { if (s.hygiene > 40) s.sickT += dt; if (s.sickT >= HOUR * 10) { s.sick = false; g.log(`${s.first} ${s.last} è guarito.`, 'ok'); } }
-  // salute
-  let drain = 0, cause = '';
-  if (s.thirst >= 100) { drain += 6; cause = 'di sete'; }
-  if (s.hunger >= 100) { drain += 2; cause = cause || 'di fame'; }
-  if (s.sick) { drain += 1.2; cause = cause || 'per malattia'; }
+  if (!s.sick) { const p = (s.hygiene < 20 ? 0.1 : 0) + (g.filth > 3 ? 0.03 : 0); if (p && g.rng.chance(p * k)) { s.sick = true; s.sickT = 0; s.illness = 'malattia'; g.log(`${s.first} ${s.last} si è ammalato (scarsa igiene).`, 'warn'); } }
+  else { s.sickT += s.hygiene > 40 ? dt : dt * 0.4; if (s.sickT >= HOUR * (s.illness === 'influenza' ? 40 : 10)) { s.sick = false; s.illness = null; g.log(`${s.first} ${s.last} è guarito.`, 'ok'); } }
+  // salute (la causa di morte è il fattore più pesante)
+  let drain = 0, cause = '', top = 0;
+  const hit = (d, why) => { drain += d; if (d > top) { top = d; cause = why; } };
+  if (s.thirst >= 100) hit(6, 'di sete');
+  if (s.hunger >= 100) hit(2, 'di fame');
+  if (s.sick) hit(1.2, 'per malattia');
+  if (s.wound > 0) {
+    hit((s.wound / 100) * 3 * (s.bandaged ? 0.2 : 1), 'per le ferite');
+    s.wound = Math.max(0, s.wound - (s.bandaged ? 6 : 1.2) * (sleeping ? 1.5 : 1) * (s.patientOf ? 2 : 1) * k);
+    if (s.wound === 0) s.bandaged = false;
+    if (!s.bandaged && s.wound > 15 && !s.infected && g.rng.chance(0.06 * (s.hygiene < 40 ? 2 : 1) * k)) { s.infected = true; g.log(`La ferita di ${s.first} ${s.last} si è infettata!`, 'warn'); }
+  }
+  if (s.infected) hit(2.5, 'per un\'infezione');
   if (drain) { s.health -= drain * k; if (s.health <= 0) { s.dead = cause; return; } }
   else if (s.health < 100 && s.hunger < 70 && s.thirst < 70) s.health = Math.min(100, s.health + (sleeping ? 2.5 : 0.8) * k);
   // umore
   s.comfort *= 1 - Math.min(1, dt * 0.004);
   let target = 60 + s.comfort + (s.fatigue > 75 ? -14 : s.fatigue < 35 ? 6 : 0);
+  if (g.gov) target += g.gov.moodDelta(s);
+  if (s.wound > 30) target -= 8;
   if (s.hunger > 60) target -= 12; if (s.thirst > 60) target -= 15; if (s.hygiene < 30) target -= 8; if (s.sick) target -= 10;
   for (const t of s.traits) if (TRAITS_MOOD[t]) target += TRAITS_MOOD[t];
   if (g.weather.precip > 0.4 && !s.inside) target -= 5;
   s.mood += (target - s.mood) * Math.min(1, dt * 0.03);
   s.mood = Math.max(0, Math.min(100, s.mood));
 
+  // minacce: i civili fuggono al riparo, le guardie combattono
+  if (g.enemies.length) {
+    if (s.role === 'guardia') { if (s.state === 'sleep' && g.alarm && s.fatigue < 92) { s.patientOf = 0; wakeUp(g, s); } if (guardTick(g, s, dt)) return; }
+    else if (!s.inside && s.state !== 'sleep' && s.state !== 'hide') { s.thT = (s.thT || 0) - dt; if (s.thT <= 0) { s.thT = 0.5; if (threatNear(g, s, 6)) { if (s.task) releaseWorker(g, s); startFlee(g, s); } } }
+  } else if (s.state === 'fight') { s.state = 'idle'; s.timer = 0; }
   switch (s.state) {
+    case 'fight': s.state = 'idle'; s.timer = 0; break;
+    case 'hide': {
+      s.thT = (s.thT || 0) - dt;
+      if (s.thT <= 0) { s.thT = 0.5; if (!threatNear(g, s, 13)) { const b = g.buildings.get(s.inside); const p = b ? nearestFree(g, b.x, b.y, 10) : null; if (p) { s.x = p.x + 0.5; s.y = p.y + 0.5; } s.inside = null; s.state = 'idle'; s.timer = 0.5; } }
+      break;
+    }
     case 'idle':
       s.timer -= dt; if (s.timer <= 0) decide(g, s);
       break;
@@ -285,8 +354,8 @@ export function updateSurvivor(g, s, dt) {
     }
     case 'sleep':
       if (s.thirst >= 90 || s.hunger >= 90 || s.bladder >= 96) { wakeUp(g, s); break; }
-      if (!g.clock.isNight() && s.fatigue <= 15) wakeUp(g, s);
-      else if (g.clock.hour >= 5.5 && g.clock.hour < 21 && s.fatigue <= 15) wakeUp(g, s);
+      if (s.patientOf) { if (s.discharge) { wakeUp(g, s); s.patientOf = 0; s.discharge = false; } }
+      else if (!nightFor(g, s) && s.fatigue <= 15) wakeUp(g, s);
       break;
   }
 }

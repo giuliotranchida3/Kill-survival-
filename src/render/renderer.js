@@ -4,7 +4,7 @@ import { T } from '../sim/world.js';
 import { taskTool } from '../sim/tasks.js';
 import { hash2, lerp, clamp } from '../core/util.js';
 import { HW, HH, isoX, isoY } from './camera.js';
-import { drawObstacle, drawBuildingSprite, drawScaffold, drawSurvivor, spriteHeight, shade } from './sprites.js';
+import { drawObstacle, drawBuildingSprite, drawScaffold, drawSurvivor, drawEnemy, spriteHeight, shade } from './sprites.js';
 
 const hex = (s) => { const n = parseInt(s.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 const rgb = (c, f = 1) => `rgb(${clamp(c[0] * f, 0, 255) | 0},${clamp(c[1] * f, 0, 255) | 0},${clamp(c[2] * f, 0, 255) | 0})`;
@@ -121,7 +121,7 @@ export class Renderer {
     const env = {
       night, season, t, near: nearFn,
       typeAt: (gx, gy) => { if (!world.inb(gx, gy)) return ''; const id = world.bid[gx + gy * W]; if (!id) return ''; const b = g.buildings.get(id); return b ? b.def.kind : ''; },
-      stockRatio: g.stock.res.wood / g.stock.cap,
+      stockRatio: g.stock.res.wood / g.stock.cap, windF: 0.4 + 0.35 * Math.sin(g.clock.t / 700) + 0.4 * g.weather.precip,
     };
 
     // ---------- edifici piatti (strade, orti) e marcatori a terra ----------
@@ -149,8 +149,15 @@ export class Renderer {
         if (o && world.explored[idx]) list.push([i + j + 0.5, 0, idx, o]);
       }
     }
+    for (const e of g.enemies) {
+      const sx = isoX(e.x, e.y), sy = isoY(e.x, e.y);
+      if (sx < wx0 - 40 || sx > wx1 + 40 || sy < wy0 - 20 || sy > wy1 + 80) continue;
+      if (!world.explored[Math.floor(e.x) + Math.floor(e.y) * W]) continue;
+      list.push([e.x + e.y + 0.02, 3, e]);
+    }
+    for (const v of g.visitors) list.push([v.x + v.y + 0.02, 4, v]);
     for (const s of g.survivors) {
-      if (s.inside) continue;
+      if (s.inside || s.away) continue;
       const sx = isoX(s.x, s.y), sy = isoY(s.x, s.y);
       if (sx < wx0 - 40 || sx > wx1 + 40 || sy < wy0 - 20 || sy > wy1 + 80) continue;
       if (!world.explored[Math.floor(s.x) + Math.floor(s.y) * W]) continue;
@@ -160,9 +167,15 @@ export class Renderer {
     for (const it of list) {
       if (it[1] === 0) { const idx = it[2], i = idx % W, j = (idx / W) | 0; drawObstacle(ctx, it[3], i, j, world.objVar[idx], season, t); }
       else if (it[1] === 1) this.drawBuilding(it[2], env, t, g);
+      else if (it[1] === 3) drawEnemy(ctx, it[2], t);
+      else if (it[1] === 4) { const v = it[2]; drawSurvivor(ctx, { ...v.person, x: v.x, y: v.y, state: 'idle', facing: 1, anim: 0, use: null, sick: false }, t, {}); const bx = isoX(v.x, v.y), by = isoY(v.x, v.y) - 40 - Math.abs(Math.sin(t * 5)) * 4; ctx.font = '700 16px sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = v.kind === 'mercante' ? '#f0b84a' : '#ff6a5a'; ctx.fillText(v.kind === 'mercante' ? '🪙' : '❗', bx, by); ctx.textAlign = 'left'; }
       else { const s = it[2]; let tool = null; if (s.state === 'work') { const tk = g.tasks.get(s.task); if (tk) tool = taskTool(tk); } drawSurvivor(ctx, s, t, { tool }); }
     }
 
+    // tracciati dei colpi
+    ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(255,230,140,.9)';
+    for (const s of g.survivors) if (s.shootT > 0 && s.shootAt) { ctx.beginPath(); ctx.moveTo(isoX(s.x, s.y), isoY(s.x, s.y, 14)); ctx.lineTo(isoX(s.shootAt[0], s.shootAt[1]), isoY(s.shootAt[0], s.shootAt[1], 10)); ctx.stroke(); }
+    for (const b of g.buildings.values()) if (b.shootT > 0 && b.shootAt) { ctx.beginPath(); ctx.moveTo(isoX(b.x + 0.5, b.y + 0.5), isoY(b.x + 0.5, b.y + 0.5, 16)); ctx.lineTo(isoX(b.shootAt[0], b.shootAt[1]), isoY(b.shootAt[0], b.shootAt[1], 10)); ctx.stroke(); }
     // ---------- barre di avanzamento e icone ----------
     const inv = Math.max(1, 0.85 / cam.zoom);
     for (const tk of g.tasks.values()) {
@@ -291,6 +304,8 @@ export class Renderer {
         if (b.def.light) lights.push([b.x + 0.5, b.y + 0.5, 10, b.def.light, 1]);
         else if (b.def.shelter >= 0.5 && b.def.walk !== true && b.beds.some(Boolean)) lights.push([b.x + b.w / 2, b.y + b.h / 2, 14, 2.2, 0.55]);
         else if (b.type === 'kitchen_basic') lights.push([b.x + 1, b.y + 1, 10, 2.5, 0.5]);
+        else if (b.type === 'tower' || b.type === 'command' || b.type === 'infirmary' || b.type === 'barracks') lights.push([b.x + b.w / 2, b.y + b.h / 2, 26, 3.2, 0.7]);
+        if (b.fire) lights.push([b.x + b.w / 2, b.y + b.h / 2, 14, 4, 1]);
       }
     }
     for (const L of lights) {

@@ -29,7 +29,7 @@ export class MainMenu {
         h('button', { class: 'mbtn', onclick: () => P.saves({ mode: 'load' }) }, '📂 Carica partita'),
         h('button', { class: 'mbtn', onclick: () => P.saves({ mode: 'manage' }) }, '💾 Salvataggi'),
         h('button', { class: 'mbtn', onclick: () => P.settings() }, '⚙️ Impostazioni')),
-      h('div', { class: 'ver' }, 'Fase 2 — Cibo, acqua e igiene'));
+      h('div', { class: 'ver' }, 'Versione completa — fasi 1–8'));
   }
   newGameDialog() {
     const name = h('input', { type: 'text', value: 'Nuova Speranza', maxlength: 24, class: 'inp' });

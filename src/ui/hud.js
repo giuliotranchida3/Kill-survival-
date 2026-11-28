@@ -1,5 +1,7 @@
 import { h, $, esc, costHtml, bar } from './dom.js';
-import { BUILDINGS, CATS, STAGES, RES, lvStats } from '../data/buildings.js';
+import { BUILDINGS, CATS, STAGES, RES, CORE_RES, lvStats } from '../data/buildings.js';
+import { patientsOf, capacityOf } from '../sim/medical.js';
+import { staffOf } from '../sim/production.js';
 import { SEASONS, WEATHER_NAMES } from '../sim/clock.js';
 import { designateRepair, designateDemolish, designateUpgrade, designateClear, upgradeInfo, repairCost, maxHpOf, refundOf, hasTaskAt } from '../sim/construction.js';
 import { cancelTasksFor } from '../sim/tasks.js';
@@ -8,6 +10,7 @@ import { activityOf, fullName } from '../sim/survivors.js';
 import { OBSTACLES } from '../data/buildings.js';
 import { CROPS } from '../data/crops.js';
 import { fieldStatus } from '../sim/farming.js';
+import { ANIMALS } from '../data/animals.js';
 
 const ICON = { bedroll: '🛏️', tent: '⛺', shack: '🛖', house_wood: '🏠', storage: '📦', storage_large: '🏭', fence_wood: '🚧', gate_wood: '🚪', road: '🛤️', campfire: '🔥', garden: '🌱', well: '⛲', cistern: '🛢️', latrine: '🚽', kitchen_basic: '🍳', kitchen_wood: '🍳', bathroom: '🚿', house_prefab: '🏘️', storage_basic: '📦', };
 const WICON = { clear: '☀️', cloudy: '☁️', rain: '🌧️', fog: '🌫️', snow: '❄️' };
@@ -24,18 +27,19 @@ export class HUD {
     this.resEl = h('div', { class: 'chips' });
     this.timeEl = h('div', { class: 'timebox' });
     this.speedEl = h('div', { class: 'speed' }, ...[[0, '⏸'], [1, '▶'], [2, '⏩'], [4, '⏭']].map(([v, t]) => h('button', { 'data-sp': v, onclick: () => this.setSpeed(v), 'aria-label': 'Velocità ' + v }, t)));
+    this.alertsEl = h('div', { class: 'alerts' });
     this.top = h('div', { class: 'top' },
       h('div', { class: 'row' }, this.resEl, h('button', { class: 'icon-btn', id: 'btn-menu', onclick: () => this.app.openPause(), 'aria-label': 'Menu' }, '☰')),
-      h('div', { class: 'row sub' }, this.timeEl, this.speedEl));
+      h('div', { class: 'row sub' }, this.timeEl, this.speedEl), this.alertsEl);
     this.toasts = h('div', { class: 'toasts' });
     this.toolbar = h('div', { class: 'toolbar', hidden: true });
     this.card = h('div', { class: 'card', hidden: true });
     this.navBtns = {
       people: this.nb('👥', 'Persone', () => { this.closeSheet(); this.app.panels.people(); }),
-      clear: this.nb('🪓', 'Dissoda', () => { this.closeSheet(); this.app.ctrl.startRect('clear'); }),
+      map: this.nb('🗺️', 'Mappa', () => { this.closeSheet(); this.app.panels.worldmap(); }),
       build: this.nb('🔨', 'Costruisci', () => this.toggleBuild(), 'main'),
-      community: this.nb('🏘️', 'Comunità', () => { this.closeSheet(); this.app.panels.community(); }),
-      log: this.nb('📜', 'Diario', () => { this.closeSheet(); this.logSeen = this.g.logs.length; this.app.panels.log(); }),
+      manage: this.nb('📋', 'Gestione', () => { this.closeSheet(); this.app.panels.hub(); }),
+      clear: this.nb('🪓', 'Dissoda', () => { this.closeSheet(); this.app.ctrl.startRect('clear'); }),
     };
     this.bottom = h('nav', { class: 'bottom', 'aria-label': 'Sezioni' }, ...Object.values(this.navBtns));
     this.sheetEl = h('div', { class: 'sheet', hidden: true });
@@ -47,21 +51,32 @@ export class HUD {
   }
   setBadge(key, n, urgent) { const b = this.navBtns[key].querySelector('.badge'); b.hidden = !n; b.textContent = n > 9 ? '9+' : n === true ? '!' : String(n); b.classList.toggle('urgent', !!urgent); }
   updateNav() {
-    const g = this.g, v = this.app.view, P = this.app.panels, tool = v.tool;
+    const g = this.g, v = this.app.view, P = this.app.panels, tool = v.tool, cur = P.cur;
     const on = {
       build: this.sheet === 'build' || tool === 'place' || tool === 'line' || tool === 'move',
-      clear: tool === 'rect', people: P.cur === 'people' || P.cur === 'person', community: P.cur === 'community', log: P.cur === 'log',
+      clear: tool === 'rect', people: cur === 'people' || cur === 'person', map: cur === 'map' || cur === 'plan',
+      manage: ['hub', 'community', 'work', 'defense', 'trade', 'gov', 'res', 'gate', 'log', 'aid', 'merchant', 'preset', 'teach', 'decision', 'staff'].includes(cur),
     };
     for (const k in on) this.navBtns[k].classList.toggle('on', !!on[k]);
-    // notifiche: problemi reali della comunità
-    const bad = g.survivors.filter((s) => s.hunger >= 70 || s.thirst >= 70 || s.sick || s.health < 50).length;
+    const bad = g.survivors.filter((s) => s.hunger >= 70 || s.thirst >= 70 || s.sick || s.health < 50 || s.wound > 30).length;
     this.setBadge('people', bad, true);
-    const cons = g.consumption(), dF = g.stock.get('food') / Math.max(0.1, cons.food - g.production().food), dW = g.stock.get('water') / Math.max(0.1, cons.water);
-    this.setBadge('community', dF < 2 || dW < 2 ? true : 0, true);
-    if (this.logSeen === undefined || this.logSeen > g.logs.length) this.logSeen = g.logs.length;
-    if (this.app.panels.cur === 'log') this.logSeen = g.logs.length;
-    this.setBadge('log', g.logs.length - this.logSeen, false);
-    this.setBadge('clear', g.stats().tasks && 0, false);
+    this.setBadge('map', g.expeditions.filter((e) => e.status === 'active').length, false);
+    const urgent = g.visitors.length + g.decisions.length + (g.alarm ? 1 : 0);
+    this.setBadge('manage', urgent, true);
+    this.setBadge('clear', 0, false);
+    this.renderAlerts();
+  }
+  renderAlerts() {
+    const g = this.g, P = this.app.panels, pills = [];
+    if (g.decisions.length) pills.push(['⚠ Decisione da prendere', 'urgent', () => P.decision()]);
+    if (g.alarm) pills.push([`🧟 ${g.alarm} nemici vicini`, 'urgent', () => P.defense()]);
+    if (g.visitors.length) pills.push([`🚪 ${g.visitors.length} al cancello`, 'warn', () => P.gate()]);
+    const fire = [...g.buildings.values()].find((b) => b.fire); if (fire) pills.push(['🔥 Incendio!', 'urgent', () => { this.app.cam.centerOnGrid(fire.x, fire.y); this.app.view.selection = { kind: 'building', id: fire.id }; }]);
+    if (g.drought > 0) pills.push([`☀️ Siccità (${g.drought} g)`, 'info', () => P.resources()]);
+    const strikes = Object.entries(g.strike || {}).filter(([, t]) => t > g.clock.t).map(([k]) => k); if (strikes.length) pills.push(['✊ Sciopero in corso', 'warn', () => P.gov()]);
+    if (g.power.demand > 0 && g.power.ratio < 0.6) pills.push(['⚡ Energia insufficiente', 'warn', () => P.resources()]);
+    const key = pills.map((p) => p[0]).join('|'); if (key === this.alertKey) return; this.alertKey = key;
+    this.alertsEl.replaceChildren(...pills.map(([t, c, f]) => h('button', { class: 'apill ' + c, onclick: f }, t)));
   }
   setSpeed(v) { if (this.g) { this.g.speed = v; this.refresh(); } }
 
@@ -77,7 +92,7 @@ export class HUD {
     const g = this.g; if (!g) return;
     const st = g.stats();
     const cons = g.consumption();
-    this.resEl.innerHTML = Object.entries(RES).map(([k, r]) => {
+    this.resEl.innerHTML = Object.entries(RES).filter(([k]) => CORE_RES.includes(k) || g.stock.get(k) >= 1).map(([k, r]) => {
       const v = Math.floor(g.stock.get(k)), cap = g.stock.capOf(k); let cls = v >= cap ? 'full' : '';
       if (k === 'food' && v < cons.food * 1) cls = 'full'; if (k === 'water' && v < cons.water * 0.5) cls = 'full';
       return `<div class="chip ${cls}" title="${r.name} (capacità ${cap})"><b>${r.icon}</b><span>${v}<small>/${cap}</small></span></div>`; }).join('')
@@ -123,15 +138,15 @@ export class HUD {
     let html = '', actions = [], key = '';
     if (sel.kind === 'survivor') {
       const s = g.survivorById(sel.id); if (!s) { v.selection = null; return; }
-      key = ['s', s.id, activityOf(g, s), Math.round(s.fatigue / 3), Math.round(s.mood / 3), Math.round(s.health), Math.round(s.hunger / 4), Math.round(s.thirst / 4), Math.round(s.hygiene / 4), s.sick].join();
+      key = ['s', s.id, activityOf(g, s), Math.round(s.fatigue / 3), Math.round(s.mood / 3), Math.round(s.health), Math.round(s.hunger / 4), Math.round(s.thirst / 4), Math.round(s.hygiene / 4), s.sick, Math.round(s.wound / 5), s.infected, s.role].join();
       html = `<div class="ct"><span class="dot" style="background:${PROFESSIONS[s.profession].color}"></span><div><b>${esc(fullName(s))}</b><small>${PROFESSIONS[s.profession].name} · ${s.age} anni</small></div></div>
-        <div class="cact">${esc(activityOf(g, s))}${s.sick ? ' · 🤢 malato' : ''}</div><div class="bars2">${bar('Salute', s.health, 'hp')}${bar('Umore', s.mood, 'mood')}${bar('Fame', s.hunger, 'need')}${bar('Sete', s.thirst, 'need')}${bar('Stanchezza', s.fatigue, 'fat')}${bar('Igiene', s.hygiene, '')}</div>`;
+        <div class="cact">${esc(activityOf(g, s))}${s.sick ? ' · 🤢 malato' : ''}${s.wound > 8 ? ' · 🩸 ferito' : ''}${s.infected ? ' · 🦠 infezione' : ''}${s.role === 'guardia' ? ' · 🛡 guardia' : ''}</div><div class="bars2">${bar('Salute', s.health, 'hp')}${bar('Umore', s.mood, 'mood')}${bar('Fame', s.hunger, 'need')}${bar('Sete', s.thirst, 'need')}${bar('Stanchezza', s.fatigue, 'fat')}${bar('Igiene', s.hygiene, '')}</div>`;
       actions = [['👁 Segui', () => { v.follow = s.id; }], ['📋 Dettagli', () => this.app.panels.person(s.id)]];
     } else if (sel.kind === 'building') {
       const b = g.buildings.get(sel.id); if (!b) { v.selection = null; return; }
       const mhp = maxHpOf(b), st = g.stock;
       const task = [...g.tasks.values()].find((t) => t.bid === b.id);
-      key = ['b', b.id, b.state, b.level, Math.round(b.hp), Math.round(b.progress * 20), b.demolish, b.upgrading, b.repairing, b.field ? [b.field.crop, b.field.stage, Math.round(b.field.growth * 20), Math.round(b.field.water * 10), g.clock.season].join('.') : '', b.users.length, Math.floor(st.res.wood / 3), Math.floor(st.res.stone / 3), Math.floor(st.res.scrap / 3), b.beds.join('.')].join();
+      key = ['b', b.id, b.state, b.level, Math.round(b.hp), Math.round(b.progress * 20), b.demolish, b.upgrading, b.repairing, b.field ? [b.field.crop, b.field.stage, Math.round(b.field.growth * 20), Math.round(b.field.water * 10), g.clock.season].join('.') : '', b.users.length, b.pen ? b.pen.animals.length + (b.pen.species || '') : '', b.fire, b.broken, (b.staff || []).join('.'), b.uses, b.running, Math.floor(g.stock.get('ammo') / 5), Math.floor(st.res.wood / 3), Math.floor(st.res.stone / 3), Math.floor(st.res.scrap / 3), b.beds.join('.')].join();
       let status = '';
       if (b.state === 'site') status = `In costruzione ${Math.round(b.progress * 100)}%${task && task.workers.length ? '' : ' — in attesa di un lavoratore'}`;
       else if (b.demolish) status = 'Demolizione in corso'; else if (b.upgrading) status = 'Miglioramento in corso'; else if (b.repairing) status = 'Riparazione in corso';
@@ -139,6 +154,16 @@ export class HUD {
       if (stats.beds) extra += `<div class="kv">Letti: ${b.beds.filter(Boolean).length}/${stats.beds}${b.beds.some(Boolean) ? ' — ' + b.beds.filter(Boolean).map((id) => esc(g.survivorById(id)?.first || '?')).join(', ') : ''}</div>`;
       if (stats.cap) extra += `<div class="kv">Capacità: +${stats.cap}</div>`;
       if (b.def.light) extra += `<div class="kv">Illumina la notte</div>`;
+      if (b.fire) extra += `<div class="kv bad">🔥 In fiamme! Servono acqua e braccia.</div>`;
+      if (b.broken) extra += `<div class="kv bad">🔧 Guasto: in attesa di riparazione.</div>`;
+      if (b.state === 'built' && b.def.staff) { const sf = staffOf(g, b); extra += `<div class="kv">Personale: ${sf.length}/${b.def.staff}${sf.length ? ' — ' + sf.map((id) => esc(g.survivorById(id).first)).join(', ') : ' <b class="warnt">assegna lavoratori per produrre</b>'}</div>`; if (b.def.produce && b.def.produce.out && Object.keys(b.def.produce.out).length) extra += `<div class="kv">Produce a ciclo: ${Object.entries(b.def.produce.out).map(([k, v]) => Math.round(v * (lvStats(b.def, b.level).prod || 1)) + RES[k].icon).join(' ')}</div>`; }
+      if (b.type === 'infirmary' && b.state === 'built') extra += `<div class="kv">Pazienti ${patientsOf(g, b).length}/${capacityOf(b)} · 🩹 ${g.stock.get('bandages')} · 💊 ${g.stock.get('medicine')}</div>`;
+      if (b.def.power && b.state === 'built') extra += `<div class="kv">⚡ ${b.def.power.solar || b.def.power.wind ? 'Fino a ' : ''}${b.def.power.supply}${b.running ? ' — in funzione' : ''}</div>`;
+      if (b.def.turret && b.state === 'built') extra += `<div class="kv">🎯 ${Math.floor(g.stock.get('ammo'))} munizioni in magazzino</div>`;
+      if (b.def.post && b.state === 'built') { const gd = g.survivors.find((q) => q.post === b.id); extra += `<div class="kv">Guardia: ${gd ? esc(gd.first) : 'nessuna (assegna una guardia dal pannello Lavoro)'}</div>`; }
+      if (b.pen && b.state === 'built') { const a = b.pen.species && ANIMALS[b.pen.species]; extra += `<div class="kv">${a ? a.icon + ' ' + b.pen.animals.length + ' ' + a.name.toLowerCase() : 'Nessun animale'} · prodotti in attesa: ${Object.entries(b.pen.acc).filter(([, v]) => v >= 1).map(([k, v]) => Math.floor(v) + ' ' + k).join(', ') || '—'}</div>`; }
+      if (b.type === 'trap' && b.state === 'built') extra += `<div class="kv">Usi rimasti: ${b.uses}</div>`;
+      if (b.type === 'prison' && b.state === 'built') extra += `<div class="kv">Prigionieri: ${(b.prisoners || []).length}/${b.def.cells}</div>`;
       if (b.def.field && b.state === 'built' && b.field) {
         const f = b.field, c = f.crop && CROPS[f.crop];
         extra += `<div class="kv">Coltura: <b>${c ? c.icon + ' ' + c.name : 'nessuna'}</b> · Terreno ${Math.round(f.soil * 100)}%</div><div class="kv dim">${esc(fieldStatus(g, b))}</div>`;
@@ -153,6 +178,8 @@ export class HUD {
       else {
         if (b.hp < mhp - 0.01 && !b.repairing && !b.demolish) { const c = repairCost(b); actions.push([`🔧 Ripara ${plain(c)}`, () => { const r = designateRepair(g, b.id); this.toast(r.ok ? 'Riparazione assegnata' : r.reason, r.ok ? 'ok' : 'warn'); }, !g.stock.has(c)]); }
         const up = upgradeInfo(b); if (up && !b.upgrading && !b.demolish) actions.push([`⬆ Migliora ${plain(up.cost)}`, () => { const r = designateUpgrade(g, b.id); this.toast(r.ok ? 'Miglioramento assegnato' : r.reason, r.ok ? 'ok' : 'warn'); }, !g.stock.has(up.cost)]);
+        if (b.def.staff && b.state === 'built') actions.unshift(['👷 Personale', () => this.app.panels.staff(b.id)]);
+        if (b.def.pen && b.state === 'built') actions.unshift(['🐔 Animali', () => this.app.panels.pen(b.id)]);
         if (b.def.field && b.state === 'built') actions.unshift(['🌱 Scegli coltura', () => this.app.panels.crops(b.id)]);
         if (!b.demolish && b.def.kind !== 'road' && b.def.kind !== 'fence' && b.def.kind !== 'gate') actions.push(['↔ Sposta', () => this.app.ctrl.startMove(b.id)]);
         actions.push([b.demolish ? '↩ Annulla demolizione' : `🗑 Demolisci ${plain(refundOf(b), '+')}`, () => { designateDemolish(g, b.id); if (!b.demolish) this.toast('Demolizione annullata'); else this.toast('Demolizione assegnata', 'ok'); }]);

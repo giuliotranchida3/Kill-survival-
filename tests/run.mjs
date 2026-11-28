@@ -68,6 +68,7 @@ const r = designateRepair(g, weak.id);
 t('riparazione accettata', r.ok);
 run(g, 30);
 t('recinzione riparata', weak.hp >= 40 - 0.01, weak.hp);
+g.clock.t = 8 * CFG.HOUR_S; for (const s of g.survivors) s.fatigue = 10;
 const up = designateUpgrade(g, tent.id);
 t('miglioramento accettato', up.ok);
 run(g, 60);

@@ -79,9 +79,6 @@ export function ensureTasks(g) {
       else if (f.stage === 'growing' && f.water < 0.35 && g.stock.get('water') >= waterNeed(b)) addTask(g, { ...base, type: 'water', total: 8 * k + 2 });
       else if (f.stage === 'ready') addTask(g, { ...base, type: 'harvest', total: Math.max(6, c.harvest * k), prio: 4 });
     }
-    const pr = b.def.produce;
-    if (pr && g.stock.get(pr.res) < g.stock.capOf(pr.res) * 0.85 && !hasTaskFor(g, b.id, 'produce'))
-      addTask(g, { type: 'produce', bid: b.id, x: b.x, y: b.y, w: b.w, h: b.h, total: pr.time, prio: g.stock.get(pr.res) < 25 ? 4 : 1, skill: 'costruzione', maxW: 1 });
   }
 }
 
@@ -98,6 +95,7 @@ export function finishFarmTask(g, t, b, s) {
       const a = g.stock.add('food', n);
       g.log(`Raccolto: ${c.name} (+${a} pasti)${a < n ? ' — magazzino pieno, parte è andata persa' : ''}.`, a < n ? 'warn' : 'ok');
       f.stage = 'empty'; f.growth = 0; f.stress = 0; f.blight = false;
+      if (g.stock.get('fertilizer') >= 4) { g.stock.res.fertilizer -= 4; f.soil = Math.min(1.25, Math.round((f.soil + 0.06) * 100) / 100); g.log('Concime sparso sul campo: il terreno migliora.', 'info'); }
       break;
     }
   }

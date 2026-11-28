@@ -1,12 +1,12 @@
-export const RES_KEYS = ['wood', 'stone', 'scrap', 'food', 'water'];
+export const RES_KEYS = ['wood', 'stone', 'scrap', 'food', 'water', 'iron', 'ore', 'gears', 'fuel', 'ammo', 'medicine', 'bandages', 'weapons', 'wool', 'fertilizer', 'money'];
 export class Stock {
-  constructor() { this.res = { wood: 0, stone: 0, scrap: 0, food: 0, water: 0 }; this.baseCap = 100; this.waterBase = 60; this.cap = 100; this.capW = 60; }
+  constructor() { this.res = {}; for (const k of RES_KEYS) this.res[k] = 0; this.baseCap = 100; this.waterBase = 60; this.cap = 100; this.capW = 60; }
   recalcCaps(buildings) {
     let c = this.baseCap, w = this.waterBase;
     for (const b of buildings.values()) if (b.state === 'built') { const v = b.def.lv[Math.min(b.level, b.def.lv.length - 1)].cap; if (v) c += v; if (b.def.capWater) w += b.def.capWater; }
     this.cap = c; this.capW = w;
   }
-  capOf(k) { return k === 'water' ? this.capW : this.cap; }
+  capOf(k) { return k === 'water' ? this.capW : k === 'money' ? 1e9 : this.cap; }
   get(k) { return this.res[k] || 0; }
   has(cost) { for (const k in cost) if (this.get(k) < cost[k]) return false; return true; }
   missing(cost) { const m = {}; for (const k in cost) if (this.get(k) < cost[k]) m[k] = cost[k] - this.get(k); return m; }

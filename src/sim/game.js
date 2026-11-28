@@ -1,7 +1,7 @@
 import { CFG } from '../data/config.js';
 import { BUILDINGS, STAGES } from '../data/buildings.js';
 import { PROFESSIONS, LAST } from '../data/people.js';
-import { RNG } from '../core/util.js';
+import { RNG, b64encode, b64decode } from '../core/util.js';
 import { Bus } from '../core/bus.js';
 import { World, generateWorld } from './world.js';
 import { Clock, Weather } from './clock.js';
@@ -11,6 +11,16 @@ import { placeBuilding, attachDef, computeScore, maxHpOf, bedsOf, removeBuilding
 import { updateFields, fieldsHourly, ensureTasks, initField } from './farming.js';
 import { CROPS } from '../data/crops.js';
 import { releaseWorker } from './tasks.js';
+import { Government, politicsDaily, factionOf } from './politics.js';
+import { updateEnemies, updateTurrets, nightDirector, enemyHourly, computeField } from './enemies.js';
+import { ensureProduction, updatePower } from './production.js';
+import { ensureTreat, spreadIllness } from './medical.js';
+import { visitorsHourly, expireVisitors, processPending } from './visitors.js';
+import { generatePlaces, worldDaily } from './worldmap.js';
+import { updateExpeditions } from './expeditions.js';
+import { updateFires, ensureFireTasks, ensureBrokenTasks, eventsDaily, merchantsDaily, processRecruits, expireDecisions } from './events.js';
+import { defaultPrio } from './jobs.js';
+import { livestockDaily, ensurePenTasks, updatePens } from './livestock.js';
 
 export class Game {
   constructor() {
@@ -20,16 +30,21 @@ export class Game {
     this.clock = new Clock(); this.weather = new Weather(); this.stock = new Stock();
     this.speed = 1; this.acc = 0; this.logs = []; this.stage = 0; this.score = 0; this.dirtyScore = true;
     this.name = 'Nuova Comunità'; this.seed = 1; this.rng = new RNG(1); this.simTick = 0; this.bedTimer = 0;
+    this.noThreats = false; this.enemies = []; this.visitors = []; this.expeditions = []; this.places = []; this.decisions = []; this.pending = []; this.gov = new Government();
+    this.power = { supply: 0, demand: 0, ratio: 1, fuelUse: 0 }; this.terr = { ...CFG.TERRITORY }; this.expansions = 0; this.kills = 0; this.prodTotals = {}; this.tradeVolume = 0;
+    this.bandits = 0; this.banditPact = 0; this.recentRaid = 0; this.drought = 0; this.lastDay = 1; this.strike = {}; this.efield = null; this.efieldT = 0; this.alarm = 0;
     this.filth = 0; this.lastHour = -1; this.lastSeason = undefined; this.warned = {}; this.over = false; this.deaths = 0;
   }
 
   static create({ seed = Date.now() % 2147483647, name = 'Nuova Comunità' } = {}) {
     const g = new Game(); g.seed = seed; g.name = name; g.rng = new RNG(seed);
     g.world = generateWorld(seed);
-    g.stock.res = { wood: 40, stone: 20, scrap: 15, food: 34, water: 44 };
+    g.stock.res = { ...g.stock.res, wood: 40, stone: 20, scrap: 15, food: 34, water: 44, medicine: 4, bandages: 4, ammo: 12, weapons: 1, fuel: 8, money: 40 };
+    g.places = generatePlaces(seed);
     g.buildStart();
     g.stock.recalcCaps(g.buildings);
     g.spawnInitialSurvivors();
+    for (const sv of g.survivors) sv.faction = factionOf(sv);
     g.assignBeds();
     g.updateScore(true);
     g.log('Hai trovato un orto recintato. Costruisci, dissoda e fai sopravvivere i tuoi compagni.', 'info');
@@ -109,6 +124,10 @@ export class Game {
     for (const b of homes) for (let k = 0; k < b.beds.length; k++) if (b.beds[k] && (!alive.has(b.beds[k]) || !this.survivorById(b.beds[k]).bed || this.survivorById(b.beds[k]).bed.b !== b.id)) b.beds[k] = 0;
     for (const s of this.survivors) {
       if (s.bed) { const b = this.buildings.get(s.bed.b); if (b && b.state === 'built' && b.beds[s.bed.k] === s.id) continue; s.bed = null; }
+      // le famiglie abitano insieme: prima la casa del coniuge o del familiare
+      let placed = false;
+      for (const r of s.relations) if (['coniuge', 'genitore', 'figlio', 'fratello'].includes(r.type)) { const o = this.survivorById(r.id); const bb = o && o.bed && this.buildings.get(o.bed.b); if (bb && bb.state === 'built') { const k = bb.beds.indexOf(0); if (k >= 0) { bb.beds[k] = s.id; s.bed = { b: bb.id, k }; placed = true; break; } } }
+      if (placed) continue;
       for (const b of homes) { const k = b.beds.indexOf(0); if (k >= 0) { b.beds[k] = s.id; s.bed = { b: b.id, k }; break; } }
     }
   }
@@ -132,18 +151,30 @@ export class Game {
     for (const s of this.survivors) updateSurvivor(this, s, dt);
     if (this.survivors.some((s) => s.dead)) this.buryDead();
     updateFields(this, dt);
+    updatePens(this, dt); updateEnemies(this, dt); updateTurrets(this, dt); updatePower(this, dt); updateFires(this, dt); updateExpeditions(this, dt);
+    if (this.drought > 0 && this.weather.type === 'rain') { this.weather.type = 'clear'; this.weather.precip = 0; }
     const hr = Math.floor(this.clock.t / CFG.HOUR_S);
     if (hr !== this.lastHour) { this.lastHour = hr; this.hourly(); }
+    if (this.clock.day !== this.lastDay) { this.lastDay = this.clock.day; this.daily(); }
     this.simTick++;
-    if (this.simTick % 10 === 5) ensureTasks(this);
+    if (this.simTick % 10 === 5) { ensureTasks(this); ensureProduction(this); ensureTreat(this); ensureFireTasks(this); ensureBrokenTasks(this); ensurePenTasks(this); }
     if (this.simTick % 10 === 0 && this.dirtyScore) this.updateScore();
-    if (this.simTick % 50 === 0) this.assignBeds();
+    if (this.simTick % 50 === 0) {
+      this.assignBeds();
+      for (const b of this.buildings.values()) if (b.users && b.users.length) b.users = b.users.filter((id) => { const q = this.survivorById(id); return q && q.use && q.use.bid === b.id; });
+    }
   }
   hourly() {
     this.stock.res.food = Math.max(0, this.stock.res.food * (1 - 0.04 / 24));   // il cibo si deteriora (~4% al giorno)
     this.filth = Math.max(0, this.filth - 1 / 24);
     if (this.weather.type === 'rain' && this.weather.precip > 0.3) for (const b of this.buildings.values()) if (b.state === 'built' && b.def.rain) this.stock.add('water', b.def.rain * this.weather.precip);
     fieldsHourly(this);
+    const hh = Math.floor(this.clock.hour);
+    enemyHourly(this); visitorsHourly(this); expireVisitors(this); processPending(this); processRecruits(this); expireDecisions(this);
+    if (hh === 20) nightDirector(this);
+  }
+  daily() {
+    livestockDaily(this); worldDaily(this); politicsDaily(this); eventsDaily(this); merchantsDaily(this); spreadIllness(this);
   }
   buryDead() {
     for (const s of [...this.survivors]) {
@@ -152,6 +183,7 @@ export class Game {
       releaseWorker(this, s);
       for (const b of this.buildings.values()) { b.users = b.users.filter((id) => id !== s.id); b.beds = b.beds.map((id) => (id === s.id ? 0 : id)); }
       this.survivors = this.survivors.filter((q) => q !== s);
+      for (const b of this.buildings.values()) b.staff = (b.staff || []).filter((id) => id !== s.id);
       for (const q of this.survivors) q.relations = q.relations.filter((r) => r.id !== s.id);
       this.bus.emit('death', s);
     }
@@ -185,6 +217,9 @@ export class Game {
       nextId: this.nextId, nextTaskId: this.nextTaskId, rng: this.rng.getState(), logs: this.logs,
       world: this.world.pack(), stock: this.stock.pack(), weather: this.weather.pack(),
       buildings: bl, tasks: [...this.tasks.values()], survivors: this.survivors, simTick: this.simTick,
+      enemies: this.enemies, visitors: this.visitors, expeditions: this.expeditions, places: this.places, decisions: this.decisions, pending: this.pending, gov: this.gov.pack(),
+      efield: this.efield && this.enemies.length ? b64encode(new Uint8Array(this.efield.buffer)) : null, efieldT: this.efieldT,
+      alarm: this.alarm, power: this.power, terr: this.terr, expansions: this.expansions, kills: this.kills, prodTotals: this.prodTotals, tradeVolume: this.tradeVolume, bandits: this.bandits, banditPact: this.banditPact, recentRaid: this.recentRaid, drought: this.drought, lastDay: this.lastDay, strike: this.strike,
       filth: this.filth, lastHour: this.lastHour, lastSeason: this.lastSeason, warned: this.warned, over: this.over, deaths: this.deaths,
     };
   }
@@ -198,6 +233,9 @@ export class Game {
     for (const b of d.buildings) { attachDef(b); g.buildings.set(b.id, b); for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) g.world.bid[g.world.idx(x, y)] = b.id; }
     for (let y = 0; y < g.world.h; y++) for (let x = 0; x < g.world.w; x++) g.world.refresh(x, y, g.buildings);
     for (const t of d.tasks) g.tasks.set(t.id, t);
+    g.enemies = d.enemies; g.visitors = d.visitors; g.expeditions = d.expeditions; g.places = d.places; g.decisions = d.decisions; g.pending = d.pending; g.gov = Government.unpack(d.gov);
+    g.terr = d.terr; g.expansions = d.expansions; g.kills = d.kills; g.prodTotals = d.prodTotals; g.tradeVolume = d.tradeVolume; g.bandits = d.bandits; g.banditPact = d.banditPact; g.recentRaid = d.recentRaid; g.drought = d.drought; g.lastDay = d.lastDay; g.strike = d.strike;
+    g.alarm = d.alarm || 0; if (d.power) g.power = d.power; g.efield = d.efield ? new Int16Array(b64decode(d.efield).buffer) : null; g.efieldT = d.efieldT || 0;
     g.survivors = d.survivors; g.filth = d.filth || 0; g.lastHour = d.lastHour ?? -1; g.lastSeason = d.lastSeason; g.warned = d.warned || {}; g.over = !!d.over; g.deaths = d.deaths || 0;
     for (const b of g.buildings.values()) if (b.def.field && !b.field) initField(g, b);
     g.stock.recalcCaps(g.buildings);
@@ -213,5 +251,14 @@ function migrate(d) {
     for (const s of d.survivors) Object.assign(s, { hunger: 10, thirst: 10, hygiene: 85, bladder: 10, sick: false, sickT: 0, cool: {}, use: null }, s.hunger ? {} : {});
     for (const b of d.buildings) { b.users = b.users || []; }
     d.v = 2;
+  }
+  if (d.v < 3) {
+    d.stock.res = { medicine: 2, bandages: 2, ammo: 6, weapons: 0, fuel: 4, money: 30, iron: 0, ore: 0, gears: 0, ...d.stock.res };
+    for (const s of d.survivors) Object.assign(s, { wound: 0, bandaged: false, infected: false, illness: null, armed: false, post: 0, patientOf: 0, discharge: false, away: 0, role: 'civile', shift: 'giorno', prio: defaultPrio(s.profession), faction: factionOf(s) });
+    for (const b of d.buildings) b.staff = b.staff || [];
+    d.stock.res = { wool: 0, fertilizer: 0, ...d.stock.res };
+    const mk = new Government(); d.gov = mk.pack(); d.enemies = []; d.visitors = []; d.expeditions = []; d.places = generatePlaces(d.seed); d.decisions = []; d.pending = [];
+    d.terr = { ...CFG.TERRITORY }; d.expansions = 0; d.kills = 0; d.prodTotals = {}; d.tradeVolume = 0; d.bandits = 0; d.banditPact = 0; d.recentRaid = 0; d.drought = 0; d.lastDay = Math.floor(d.t / CFG.DAY_SECONDS) + 1; d.strike = {};
+    d.v = 3;
   }
 }
