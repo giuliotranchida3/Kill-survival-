@@ -121,3 +121,54 @@ select,.inp{background:#0b0e12;color:var(--tx);border:1px solid var(--line);bord
 .askov{position:absolute;inset:0;z-index:40;background:rgba(5,8,10,.7);display:flex;align-items:center;justify-content:center;padding:20px}
 .askbox{background:#121920;border:1px solid var(--line);border-radius:16px;padding:16px;max-width:360px;width:100%}.askbox p{margin:0 0 6px;font-size:15px}
 .cbtn.pri{background:var(--acc);color:#1a1405;font-weight:650}
+
+/* ===== Rifinitura interfaccia ===== */
+:root{--accg:linear-gradient(180deg,#f6c660,#e0a02e)}
+/* barra risorse in alto: un'unica fascia con separatori */
+.chips{background:var(--panel);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:16px;padding:3px;gap:0;flex:1;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+.chip{background:none;border:0;border-radius:12px;padding:6px 8px;gap:4px;position:relative}
+.chip+.chip::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:1px;background:var(--line)}
+.chip b{font-size:15px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.4))}
+.chip.full{background:rgba(239,106,94,.16);color:#ffc2ba;animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{background:rgba(239,106,94,.04)}}
+.icon-btn{border-radius:14px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+.timebox{gap:7px;border-radius:14px;padding:5px 11px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+.timebox .sun{font-size:15px}.timebox .t{font-size:15px}.timebox .d{color:var(--dim)}
+.timebox .sep{width:1px;height:14px;background:var(--line)}
+.speed{border-radius:14px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+.speed button{width:42px;height:34px}.speed button.on{background:var(--accg)}
+/* dock inferiore */
+.bottom{left:calc(10px + var(--sal));right:calc(10px + var(--sar));bottom:calc(10px + var(--sab));background:rgba(14,19,24,.92);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.12);border-radius:24px;padding:6px 6px;gap:2px;align-items:flex-end;box-shadow:0 8px 28px rgba(0,0,0,.45)}
+.nb{position:relative;min-height:56px;border-radius:16px;gap:2px;padding:7px 2px 6px;transition:background .15s,transform .1s}
+.nb .ni{position:relative;font-size:23px;filter:drop-shadow(0 2px 2px rgba(0,0,0,.4));transition:transform .15s}
+.nb .nl{font-size:11px;font-weight:600;letter-spacing:.01em;color:#9fb0ba}
+.nb:active{transform:scale(.94);background:var(--panel2)}
+.nb.on{background:rgba(240,184,74,.14)}.nb.on .nl{color:var(--acc)}.nb.on .ni{transform:translateY(-1px) scale(1.08)}
+.nb.on::after{content:"";position:absolute;bottom:2px;width:18px;height:3px;border-radius:2px;background:var(--acc)}
+.nb.main{flex:1.25;margin-top:-22px;min-height:70px;background:var(--accg);border-radius:20px;box-shadow:0 6px 18px rgba(224,160,46,.4),inset 0 1px 0 rgba(255,255,255,.35);border:3px solid #0e1318;padding-top:9px}
+.nb.main .nl{color:#2a1c04;font-weight:750}.nb.main .ni{font-size:27px}
+.nb.main.on{background:linear-gradient(180deg,#ffd57a,#eaa83a)}.nb.main.on::after{background:#2a1c04}
+.badge{position:absolute;top:-5px;right:-9px;min-width:17px;height:17px;border-radius:9px;background:#e8a24a;color:#1a1405;font:700 10.5px/17px system-ui,sans-serif;font-style:normal;text-align:center;padding:0 4px;border:2px solid #0e1318;box-sizing:content-box}
+.badge.urgent{background:#ef6a5e;color:#fff}
+.nb.main .badge{border-color:#e0a02e}
+/* sposta pannelli sopra il dock */
+.toolbar,.card{bottom:calc(92px + var(--sab))}
+.sheet{bottom:calc(84px + var(--sab));border-radius:22px 22px 0 0;box-shadow:0 -8px 28px rgba(0,0,0,.4)}
+/* schede di costruzione e schede varie */
+.tab{display:flex;align-items:center;gap:6px;padding:9px 13px;border-radius:14px;font-weight:600;border:1px solid transparent}
+.tab.on{background:var(--accg);box-shadow:0 2px 10px rgba(224,160,46,.35)}
+.tab.close{width:40px;justify-content:center;padding:9px 0;background:var(--panel2)}
+.bcard{border-radius:16px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.bcard .bi{width:44px;height:44px;border-radius:12px;background:rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;font-size:26px;margin-bottom:2px}
+.card,.toolbar{border-radius:20px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.cbtn{border-radius:13px;font-weight:600}
+/* finestre */
+.mwin{border-radius:24px 24px 0 0;box-shadow:0 -10px 40px rgba(0,0,0,.5)}
+.mhead{padding:12px 14px}.mhead h2{font-size:18px}
+.mhead .icon-btn{width:38px;height:38px;border-radius:12px;box-shadow:none;background:var(--panel2)}
+.prow{border-radius:16px}.prow:active{border-color:var(--acc)}
+/* menu */
+.mbtn{border-radius:18px;box-shadow:0 4px 16px rgba(0,0,0,.3);display:flex;align-items:center;gap:12px}
+.mbtn.pri{background:var(--accg);box-shadow:0 6px 20px rgba(224,160,46,.35)}
+@media (max-height:480px){.bottom{padding:4px}.nb{min-height:46px}.nb.main{min-height:54px;margin-top:-12px}.nb .nl{display:none}.toolbar,.card{bottom:calc(66px + var(--sab))}.sheet{bottom:calc(60px + var(--sab))}}
+@media (prefers-reduced-motion:reduce){.chip.full{animation:none}.nb,.nb .ni{transition:none}}

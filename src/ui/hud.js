@@ -30,16 +30,39 @@ export class HUD {
     this.toasts = h('div', { class: 'toasts' });
     this.toolbar = h('div', { class: 'toolbar', hidden: true });
     this.card = h('div', { class: 'card', hidden: true });
-    this.bottom = h('nav', { class: 'bottom' },
-      this.nb('🔨', 'Costruisci', () => this.toggleBuild()),
-      this.nb('🪓', 'Dissoda', () => { this.closeSheet(); this.app.ctrl.startRect('clear'); }),
-      this.nb('👥', 'Persone', () => this.app.panels.people()),
-      this.nb('🏘️', 'Comunità', () => this.app.panels.community()),
-      this.nb('📜', 'Diario', () => this.app.panels.log()));
+    this.navBtns = {
+      people: this.nb('👥', 'Persone', () => { this.closeSheet(); this.app.panels.people(); }),
+      clear: this.nb('🪓', 'Dissoda', () => { this.closeSheet(); this.app.ctrl.startRect('clear'); }),
+      build: this.nb('🔨', 'Costruisci', () => this.toggleBuild(), 'main'),
+      community: this.nb('🏘️', 'Comunità', () => { this.closeSheet(); this.app.panels.community(); }),
+      log: this.nb('📜', 'Diario', () => { this.closeSheet(); this.logSeen = this.g.logs.length; this.app.panels.log(); }),
+    };
+    this.bottom = h('nav', { class: 'bottom', 'aria-label': 'Sezioni' }, ...Object.values(this.navBtns));
     this.sheetEl = h('div', { class: 'sheet', hidden: true });
     r.append(this.top, this.toasts, this.toolbar, this.card, this.bottom, this.sheetEl);
   }
-  nb(icon, label, fn) { return h('button', { class: 'nb', onclick: fn }, h('span', { class: 'ni' }, icon), h('span', { class: 'nl' }, label)); }
+  nb(icon, label, fn, kind = '') {
+    return h('button', { class: 'nb ' + kind, onclick: () => { try { navigator.vibrate && navigator.vibrate(8); } catch { /* */ } fn(); } },
+      h('span', { class: 'ni' }, icon, h('i', { class: 'badge', hidden: true })), h('span', { class: 'nl' }, label));
+  }
+  setBadge(key, n, urgent) { const b = this.navBtns[key].querySelector('.badge'); b.hidden = !n; b.textContent = n > 9 ? '9+' : n === true ? '!' : String(n); b.classList.toggle('urgent', !!urgent); }
+  updateNav() {
+    const g = this.g, v = this.app.view, P = this.app.panels, tool = v.tool;
+    const on = {
+      build: this.sheet === 'build' || tool === 'place' || tool === 'line' || tool === 'move',
+      clear: tool === 'rect', people: P.cur === 'people' || P.cur === 'person', community: P.cur === 'community', log: P.cur === 'log',
+    };
+    for (const k in on) this.navBtns[k].classList.toggle('on', !!on[k]);
+    // notifiche: problemi reali della comunità
+    const bad = g.survivors.filter((s) => s.hunger >= 70 || s.thirst >= 70 || s.sick || s.health < 50).length;
+    this.setBadge('people', bad, true);
+    const cons = g.consumption(), dF = g.stock.get('food') / Math.max(0.1, cons.food - g.production().food), dW = g.stock.get('water') / Math.max(0.1, cons.water);
+    this.setBadge('community', dF < 2 || dW < 2 ? true : 0, true);
+    if (this.logSeen === undefined || this.logSeen > g.logs.length) this.logSeen = g.logs.length;
+    if (this.app.panels.cur === 'log') this.logSeen = g.logs.length;
+    this.setBadge('log', g.logs.length - this.logSeen, false);
+    this.setBadge('clear', g.stats().tasks && 0, false);
+  }
   setSpeed(v) { if (this.g) { this.g.speed = v; this.refresh(); } }
 
   toast(msg, kind = 'info') {
@@ -60,9 +83,10 @@ export class HUD {
       return `<div class="chip ${cls}" title="${r.name} (capacità ${cap})"><b>${r.icon}</b><span>${v}<small>/${cap}</small></span></div>`; }).join('')
       + `<div class="chip" title="Abitanti"><b>👥</b><span>${st.total}<small class="bedc"> · ${st.beds}🛏</small></span></div>`;
     const c = g.clock;
-    this.timeEl.innerHTML = `<span class="t">${c.timeString()}</span><span>Giorno ${c.day}</span><span>${SICON[c.season]} ${SEASONS[c.season]}</span><span>${WICON[g.weather.type]}</span>`;
+    const night = c.daylight() < 0.35;
+    this.timeEl.innerHTML = `<span class="t">${c.timeString()}</span><span class="d">Giorno ${c.day}</span><span class="sep"></span><span>${SICON[c.season]} ${SEASONS[c.season]}</span><span>${night && g.weather.type === 'clear' ? '🌙' : WICON[g.weather.type]}</span>`;
     for (const b of this.speedEl.children) b.classList.toggle('on', +b.dataset.sp === g.speed);
-    this.renderCard(); this.renderToolbar();
+    this.renderCard(); this.renderToolbar(); this.updateNav();
     if (this.sheet === 'build') this.updateBuildSheet();
   }
 
