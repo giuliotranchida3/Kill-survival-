@@ -96,9 +96,9 @@ export function finishTask(g, t, s) {
   const b = t.bid ? g.buildings.get(t.bid) : null;
   switch (t.type) {
     case 'build': if (b) completeBuilding(g, b); break;
-    case 'demolish': if (b) { const r = refundOf(b); for (const k in r) g.stock.add(k, r[k]); g.log(`${b.def.name} demolito.`, 'info'); removeBuilding(g, b); g.bus.emit('removed', b); } break;
-    case 'repair': if (b) { b.hp = maxHpOf(b); b.repairing = false; g.log(`${b.def.name} riparato.`, 'ok'); } break;
-    case 'upgrade': if (b) { b.level++; b.hp = maxHpOf(b); b.upgrading = false; b.beds = b.beds.concat(new Array(Math.max(0, (lvStats(b.def, b.level).beds || 0) - b.beds.length)).fill(0)); g.stock.recalcCaps(g.buildings); g.assignBeds(); g.dirtyScore = true; g.log(`${b.def.name} migliorato al livello ${b.level + 1}.`, 'ok'); } break;
+    case 'demolish': if (b) { const r = refundOf(b); for (const k in r) g.stock.add(k, r[k]); g.log(`${b.def.name}: demolizione completata.`, 'info'); removeBuilding(g, b); g.bus.emit('removed', b); } break;
+    case 'repair': if (b) { b.hp = maxHpOf(b); b.repairing = false; g.log(`${b.def.name}: riparazione completata.`, 'ok'); } break;
+    case 'upgrade': if (b) { b.level++; b.hp = maxHpOf(b); b.upgrading = false; b.beds = b.beds.concat(new Array(Math.max(0, (lvStats(b.def, b.level).beds || 0) - b.beds.length)).fill(0)); g.stock.recalcCaps(g.buildings); g.assignBeds(); g.dirtyScore = true; g.log(`${b.def.name}: migliorato al livello ${b.level + 1}.`, 'ok'); } break;
     case 'clear': {
       const i = g.world.idx(t.x, t.y); const o = g.world.obj[i]; const od = OBSTACLES[o];
       if (od) {

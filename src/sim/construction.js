@@ -77,7 +77,7 @@ export function completeBuilding(g, b, opts = {}) {
   g.stock.recalcCaps(g.buildings);
   g.assignBeds();
   g.dirtyScore = true;
-  if (!opts.silent) { g.log(`${b.def.name} completato.`, 'ok'); g.bus.emit('built', b); }
+  if (!opts.silent) { g.log(`${b.def.name}: costruzione completata.`, 'ok'); g.bus.emit('built', b); }
 }
 
 export function removeBuilding(g, b) {
