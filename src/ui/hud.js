@@ -6,8 +6,10 @@ import { cancelTasksFor } from '../sim/tasks.js';
 import { PROFESSIONS } from '../data/people.js';
 import { activityOf, fullName } from '../sim/survivors.js';
 import { OBSTACLES } from '../data/buildings.js';
+import { CROPS } from '../data/crops.js';
+import { fieldStatus } from '../sim/farming.js';
 
-const ICON = { bedroll: '🛏️', tent: '⛺', shack: '🛖', house_wood: '🏠', storage: '📦', storage_large: '🏭', fence_wood: '🚧', gate_wood: '🚪', road: '🛤️', campfire: '🔥' };
+const ICON = { bedroll: '🛏️', tent: '⛺', shack: '🛖', house_wood: '🏠', storage: '📦', storage_large: '🏭', fence_wood: '🚧', gate_wood: '🚪', road: '🛤️', campfire: '🔥', garden: '🌱', well: '⛲', cistern: '🛢️', latrine: '🚽', kitchen_basic: '🍳', kitchen_wood: '🍳', bathroom: '🚿', house_prefab: '🏘️', storage_basic: '📦', };
 const WICON = { clear: '☀️', cloudy: '☁️', rain: '🌧️', fog: '🌫️', snow: '❄️' };
 const SICON = ['🌱', '☀️', '🍂', '❄️'];
 
@@ -51,7 +53,11 @@ export class HUD {
   refresh() {
     const g = this.g; if (!g) return;
     const st = g.stats();
-    this.resEl.innerHTML = Object.entries(RES).map(([k, r]) => { const v = Math.floor(g.stock.get(k)); const full = v >= g.stock.cap; return `<div class="chip ${full ? 'full' : ''}" title="${r.name}"><b>${r.icon}</b><span>${v}<small>/${g.stock.cap}</small></span></div>`; }).join('')
+    const cons = g.consumption();
+    this.resEl.innerHTML = Object.entries(RES).map(([k, r]) => {
+      const v = Math.floor(g.stock.get(k)), cap = g.stock.capOf(k); let cls = v >= cap ? 'full' : '';
+      if (k === 'food' && v < cons.food * 1) cls = 'full'; if (k === 'water' && v < cons.water * 0.5) cls = 'full';
+      return `<div class="chip ${cls}" title="${r.name} (capacità ${cap})"><b>${r.icon}</b><span>${v}<small>/${cap}</small></span></div>`; }).join('')
       + `<div class="chip" title="Abitanti"><b>👥</b><span>${st.total}<small class="bedc"> · ${st.beds}🛏</small></span></div>`;
     const c = g.clock;
     this.timeEl.innerHTML = `<span class="t">${c.timeString()}</span><span>Giorno ${c.day}</span><span>${SICON[c.season]} ${SEASONS[c.season]}</span><span>${WICON[g.weather.type]}</span>`;
@@ -93,15 +99,15 @@ export class HUD {
     let html = '', actions = [], key = '';
     if (sel.kind === 'survivor') {
       const s = g.survivorById(sel.id); if (!s) { v.selection = null; return; }
-      key = ['s', s.id, activityOf(g, s), Math.round(s.fatigue / 3), Math.round(s.mood / 3), Math.round(s.health)].join();
+      key = ['s', s.id, activityOf(g, s), Math.round(s.fatigue / 3), Math.round(s.mood / 3), Math.round(s.health), Math.round(s.hunger / 4), Math.round(s.thirst / 4), Math.round(s.hygiene / 4), s.sick].join();
       html = `<div class="ct"><span class="dot" style="background:${PROFESSIONS[s.profession].color}"></span><div><b>${esc(fullName(s))}</b><small>${PROFESSIONS[s.profession].name} · ${s.age} anni</small></div></div>
-        <div class="cact">${esc(activityOf(g, s))}</div>${bar('Salute', s.health, 'hp')}${bar('Stanchezza', s.fatigue, 'fat')}${bar('Umore', s.mood, 'mood')}`;
+        <div class="cact">${esc(activityOf(g, s))}${s.sick ? ' · 🤢 malato' : ''}</div><div class="bars2">${bar('Salute', s.health, 'hp')}${bar('Umore', s.mood, 'mood')}${bar('Fame', s.hunger, 'need')}${bar('Sete', s.thirst, 'need')}${bar('Stanchezza', s.fatigue, 'fat')}${bar('Igiene', s.hygiene, '')}</div>`;
       actions = [['👁 Segui', () => { v.follow = s.id; }], ['📋 Dettagli', () => this.app.panels.person(s.id)]];
     } else if (sel.kind === 'building') {
       const b = g.buildings.get(sel.id); if (!b) { v.selection = null; return; }
       const mhp = maxHpOf(b), st = g.stock;
       const task = [...g.tasks.values()].find((t) => t.bid === b.id);
-      key = ['b', b.id, b.state, b.level, Math.round(b.hp), Math.round(b.progress * 20), b.demolish, b.upgrading, b.repairing, Math.floor(st.res.wood / 3), Math.floor(st.res.stone / 3), Math.floor(st.res.scrap / 3), b.beds.join('.')].join();
+      key = ['b', b.id, b.state, b.level, Math.round(b.hp), Math.round(b.progress * 20), b.demolish, b.upgrading, b.repairing, b.field ? [b.field.crop, b.field.stage, Math.round(b.field.growth * 20), Math.round(b.field.water * 10), g.clock.season].join('.') : '', b.users.length, Math.floor(st.res.wood / 3), Math.floor(st.res.stone / 3), Math.floor(st.res.scrap / 3), b.beds.join('.')].join();
       let status = '';
       if (b.state === 'site') status = `In costruzione ${Math.round(b.progress * 100)}%${task && task.workers.length ? '' : ' — in attesa di un lavoratore'}`;
       else if (b.demolish) status = 'Demolizione in corso'; else if (b.upgrading) status = 'Miglioramento in corso'; else if (b.repairing) status = 'Riparazione in corso';
@@ -109,6 +115,13 @@ export class HUD {
       if (stats.beds) extra += `<div class="kv">Letti: ${b.beds.filter(Boolean).length}/${stats.beds}${b.beds.some(Boolean) ? ' — ' + b.beds.filter(Boolean).map((id) => esc(g.survivorById(id)?.first || '?')).join(', ') : ''}</div>`;
       if (stats.cap) extra += `<div class="kv">Capacità: +${stats.cap}</div>`;
       if (b.def.light) extra += `<div class="kv">Illumina la notte</div>`;
+      if (b.def.field && b.state === 'built' && b.field) {
+        const f = b.field, c = f.crop && CROPS[f.crop];
+        extra += `<div class="kv">Coltura: <b>${c ? c.icon + ' ' + c.name : 'nessuna'}</b> · Terreno ${Math.round(f.soil * 100)}%</div><div class="kv dim">${esc(fieldStatus(g, b))}</div>`;
+        if (c && (f.stage === 'growing' || f.stage === 'ready')) extra += bar('Crescita', f.growth * 100, 'fat') + bar('Umidità', f.water * 100, '');
+      }
+      if (b.def.produce && b.state === 'built') extra += `<div class="kv">Produce ${RES[b.def.produce.res].icon} acqua quando serve (lavoratore richiesto)</div>`;
+      if (b.def.serve && b.state === 'built') { const k = Object.keys(b.def.serve).map((q) => ({ eat: 'mangiare', drink: 'bere', toilet: 'servizi', wash: 'lavarsi' }[q])).join(', '); extra += `<div class="kv">Si usa per: ${k}${b.users.length ? ' · in uso: ' + b.users.length : ''}</div>`; }
       if (b.def.phase) extra += `<div class="kv dim">${esc(b.def.desc)}</div>`;
       html = `<div class="ct"><span class="dot big">${ICON[b.type] || '🏚️'}</span><div><b>${esc(b.def.name)}</b><small>Livello ${b.level + 1}${b.def.lv.length > 1 ? '/' + b.def.lv.length : ''}${status ? ' · ' + esc(status) : ''}</small></div></div>
         ${b.state === 'built' ? bar('Integrità', (b.hp / mhp) * 100, 'hp') : bar('Costruzione', b.progress * 100, 'fat')}${extra}`;
@@ -116,6 +129,7 @@ export class HUD {
       else {
         if (b.hp < mhp - 0.01 && !b.repairing && !b.demolish) { const c = repairCost(b); actions.push([`🔧 Ripara ${plain(c)}`, () => { const r = designateRepair(g, b.id); this.toast(r.ok ? 'Riparazione assegnata' : r.reason, r.ok ? 'ok' : 'warn'); }, !g.stock.has(c)]); }
         const up = upgradeInfo(b); if (up && !b.upgrading && !b.demolish) actions.push([`⬆ Migliora ${plain(up.cost)}`, () => { const r = designateUpgrade(g, b.id); this.toast(r.ok ? 'Miglioramento assegnato' : r.reason, r.ok ? 'ok' : 'warn'); }, !g.stock.has(up.cost)]);
+        if (b.def.field && b.state === 'built') actions.unshift(['🌱 Scegli coltura', () => this.app.panels.crops(b.id)]);
         if (!b.demolish && b.def.kind !== 'road' && b.def.kind !== 'fence' && b.def.kind !== 'gate') actions.push(['↔ Sposta', () => this.app.ctrl.startMove(b.id)]);
         actions.push([b.demolish ? '↩ Annulla demolizione' : `🗑 Demolisci ${plain(refundOf(b), '+')}`, () => { designateDemolish(g, b.id); if (!b.demolish) this.toast('Demolizione annullata'); else this.toast('Demolizione assegnata', 'ok'); }]);
       }

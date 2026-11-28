@@ -6,7 +6,11 @@
   "description": "Gestionale/survival post-apocalittico mobile (HTML5 Canvas, ES modules)",
   "scripts": {
     "start": "node tests/serve.mjs 8080",
-    "test": "node tests/run.mjs",
-    "test:e2e": "node tests/e2e.mjs /tmp/shots/"
+    "test": "node tests/run.mjs && node tests/phase2.mjs",
+    "test:e2e": "node tests/e2e.mjs /tmp/shots/",
+    "build": "node tools/build-single.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

@@ -1,6 +1,8 @@
 import { OBSTACLES, lvStats } from '../data/buildings.js';
 import { findPath } from './pathfinding.js';
 import { completeBuilding, removeBuilding, maxHpOf, refundOf } from './construction.js';
+import { finishFarmTask } from './farming.js';
+import { CROPS } from '../data/crops.js';
 
 export function addTask(g, t) {
   t.id = g.nextTaskId++; t.workers = []; t.blockedUntil = 0; t.remaining = t.total;
@@ -40,12 +42,19 @@ export function taskLabel(g, t) {
     case 'repair': return `Ripara: ${b ? b.def.name : '?'}`;
     case 'upgrade': return `Migliora: ${b ? b.def.name : '?'}`;
     case 'clear': return `Dissoda: ${OBSTACLES[t.obj] ? OBSTACLES[t.obj].name : 'area'}`;
+    case 'prepare': return 'Ara il campo';
+    case 'sow': return `Semina: ${b && b.field && CROPS[b.field.crop] ? CROPS[b.field.crop].name.toLowerCase() : 'campo'}`;
+    case 'water': return 'Irriga il campo';
+    case 'harvest': return 'Raccoglie il campo';
+    case 'produce': return b && b.type === 'well' ? 'Attinge acqua' : `Lavora: ${b ? b.def.name : '?'}`;
   }
   return 'Lavora';
 }
 export function taskTool(t, g) {
   if (t.type === 'clear') return OBSTACLES[t.obj] ? OBSTACLES[t.obj].tool : 'hand';
   if (t.type === 'demolish') return 'pick';
+  if (t.type === 'prepare') return 'shovel';
+  if (t.type === 'sow' || t.type === 'water' || t.type === 'harvest' || t.type === 'produce') return 'hand';
   return 'hammer';
 }
 
@@ -74,7 +83,7 @@ export function skillOf(s, key) { return s.skills[key] || 0; }
 export function workRate(g, s, t) {
   const k = skillOf(s, t.skill), c = skillOf(s, 'costruzione');
   let m = 1 + 0.10 * k + (t.skill === 'costruzione' ? 0 : 0.08 * c);
-  m *= s.workMul;
+  m *= s.workMul; if (s.sick) m *= 0.6;
   if (s.fatigue > 80) m *= 0.7; else if (s.fatigue > 60) m *= 0.9;
   if (s.mood < 30) m *= 0.8; else if (s.mood > 75) m *= 1.05;
   m *= g.weather.workMul();
@@ -99,6 +108,8 @@ export function finishTask(g, t, s) {
     case 'demolish': if (b) { const r = refundOf(b); for (const k in r) g.stock.add(k, r[k]); g.log(`${b.def.name}: demolizione completata.`, 'info'); removeBuilding(g, b); g.bus.emit('removed', b); } break;
     case 'repair': if (b) { b.hp = maxHpOf(b); b.repairing = false; g.log(`${b.def.name}: riparazione completata.`, 'ok'); } break;
     case 'upgrade': if (b) { b.level++; b.hp = maxHpOf(b); b.upgrading = false; b.beds = b.beds.concat(new Array(Math.max(0, (lvStats(b.def, b.level).beds || 0) - b.beds.length)).fill(0)); g.stock.recalcCaps(g.buildings); g.assignBeds(); g.dirtyScore = true; g.log(`${b.def.name}: migliorato al livello ${b.level + 1}.`, 'ok'); } break;
+    case 'prepare': case 'sow': case 'water': case 'harvest': if (b && b.field) finishFarmTask(g, t, b, s); break;
+    case 'produce': if (b && b.def.produce) { const pr = b.def.produce; const a = g.stock.add(pr.res, Math.round(pr.amount * (1 + 0.04 * (s ? s.skills.costruzione || 0 : 0)))); void a; } break;
     case 'clear': {
       const i = g.world.idx(t.x, t.y); const o = g.world.obj[i]; const od = OBSTACLES[o];
       if (od) {

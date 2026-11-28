@@ -20,8 +20,7 @@ export function createSurvivor(g, opts = {}) {
     look: { skin: rng.int(0, 5), hair: rng.int(0, 5), style: rng.int(0, 3), scale: Math.round(rng.float(0.94, 1.06) * 100) / 100, shade: rng.int(0, 2) },
     problem: rng.pick(PROBLEMS), fear: rng.pick(FEARS), habit: rng.pick(HABITS),
     health: 100, fatigue: rng.int(5, 25), mood: 65, comfort: 0,
-    // riservati per la Fase 2 (fame, sete, igiene): non ancora simulati
-    hunger: 0, thirst: 0, hygiene: 100,
+    hunger: rng.int(5, 25), thirst: rng.int(5, 25), hygiene: rng.int(70, 100), bladder: rng.int(0, 30), sick: false, sickT: 0, cool: {}, use: null,
     x: opts.x ?? 40.5, y: opts.y ?? 40.5, facing: 1, anim: rng.float(0, 6), state: 'idle', timer: rng.float(0.2, 1.5),
     path: [], pi: 0, goal: null, task: null, bed: null, inside: null, lying: false, workMul: 1, fatMul: 1, relations: [], exp: 0,
   };
@@ -33,6 +32,64 @@ export const fullName = (s) => `${s.first} ${s.last}`;
 export function topSkills(s, n = 3) { return Object.entries(s.skills).sort((a, b) => b[1] - a[1]).slice(0, n); }
 
 const HOUR = CFG.HOUR_S;
+const USE_LABEL = { eat: 'Mangia', drink: 'Beve', toilet: 'Usa il bagno', wash: 'Si lava' };
+const NEED_GO = { eat: 'Va a mangiare', drink: 'Va a bere', toilet: 'Cerca un bagno', wash: 'Va a lavarsi' };
+const DUR = { eat: 4, drink: 2, toilet: 4, wash: 5 };
+
+// urgenza di ogni bisogno: >= 1 significa "da soddisfare ora"
+function needRatios(s) { return { drink: s.thirst / 50, eat: s.hunger / 55, toilet: s.bladder / 70, wash: (100 - s.hygiene) / 60 }; }
+export function needAction(g, s, minRatio = 1) {
+  const r = needRatios(s); let best = null, bv = minRatio;
+  for (const k in r) { if (r[k] >= bv && !(s.cool[k] > g.clock.t)) { bv = r[k]; best = k; } }
+  return best ? { kind: best, ratio: bv } : null;
+}
+function findService(g, s, kind) {
+  let best = null, bd = 1e9;
+  for (const b of g.buildings.values()) {
+    if (b.state !== 'built' || b.demolish) continue;
+    const sv = b.def.serve && b.def.serve[kind]; if (!sv || b.users.length >= sv.slots) continue;
+    const d = Math.abs(b.x - s.x) + Math.abs(b.y - s.y); if (d < bd) { bd = d; best = b; }
+  }
+  return best;
+}
+function supplyOk(g, kind, b) {
+  if (kind === 'eat') return g.stock.get('food') >= 1;
+  if (kind === 'drink') return g.stock.get('water') >= 1;
+  if (kind === 'wash') return g.stock.get('water') >= ((b && b.def.serve.wash.water) || 2);
+  return true;
+}
+function releaseUse(g, s) {
+  if (s.use && s.use.bid) { const b = g.buildings.get(s.use.bid); if (b) b.users = b.users.filter((id) => id !== s.id); }
+  s.use = null;
+}
+function goNeed(g, s, kind) {
+  stopTask(g, s);
+  if (kind !== 'toilet' && !supplyOk(g, kind, null)) { s.cool[kind] = g.clock.t + 25; if (kind === 'eat') g.warnOnce('food', 'Il cibo è finito: gli abitanti hanno fame!'); if (kind === 'drink') g.warnOnce('water', 'L\'acqua è finita: gli abitanti hanno sete!'); return false; }
+  const b = findService(g, s, kind);
+  if (b && supplyOk(g, kind, b)) {
+    const path = findPath(g.world, Math.floor(s.x), Math.floor(s.y), { x: b.x, y: b.y, w: b.w, h: b.h, mode: 'adj' });
+    if (path) { b.users.push(s.id); s.use = { kind, bid: b.id, t: 0 }; setPath(s, path, { kind: 'need', need: kind, bid: b.id }); if (!path.length) arrive(g, s); return true; }
+  }
+  if (kind === 'eat' || kind === 'drink') { s.use = { kind, bid: 0, t: 0, raw: true }; s.state = 'use'; s.path = []; s.goal = null; return true; }
+  s.cool[kind] = g.clock.t + 20; return false;
+}
+function finishUse(g, s) {
+  const u = s.use; const b = u.bid ? g.buildings.get(u.bid) : null;
+  const sv = b && b.def.serve && b.def.serve[u.kind];
+  if (u.kind === 'eat') {
+    if (g.stock.get('food') >= 1) { g.stock.res.food -= 1; s.hunger = Math.max(0, s.hunger - 35 * (u.raw ? 0.6 : sv ? sv.mul : 1)); s.comfort += (sv && sv.mood) || 1.5; s.ate = g.clock.t; }
+    else s.cool.eat = g.clock.t + 25;
+  } else if (u.kind === 'drink') {
+    if (g.stock.get('water') >= 1) { g.stock.res.water -= 1; s.thirst = Math.max(0, s.thirst - 45 * (u.raw ? 0.8 : 1)); }
+    else s.cool.drink = g.clock.t + 25;
+  } else if (u.kind === 'toilet') s.bladder = 0;
+  else if (u.kind === 'wash') {
+    const need = (sv && sv.water) || 2;
+    if (g.stock.get('water') >= need) { g.stock.res.water -= need; s.hygiene = Math.min(100, s.hygiene + ((sv && sv.gain) || 40)); s.comfort += 1; }
+    else s.cool.wash = g.clock.t + 25;
+  }
+  releaseUse(g, s); s.state = 'idle'; s.timer = 0.3; s.goal = null;
+}
 function wantsSleep(g, s) {
   const night = g.clock.isNight();
   return (night && s.fatigue > 20) || s.fatigue >= 92;
@@ -40,11 +97,13 @@ function wantsSleep(g, s) {
 
 export function activityOf(g, s) {
   switch (s.state) {
+    case 'use': return USE_LABEL[s.use ? s.use.kind : 'eat'];
     case 'sleep': return s.inside ? 'Dorme in casa' : 'Dorme';
     case 'work': { const t = g.tasks.get(s.task); return t ? taskLabel(g, t) : 'Lavora'; }
     case 'walk': {
       if (!s.goal) return 'Cammina';
       if (s.goal.kind === 'task') { const t = g.tasks.get(s.task); return t ? `Va a: ${taskLabel(g, t).toLowerCase()}` : 'Cammina'; }
+      if (s.goal.kind === 'need') return NEED_GO[s.goal.need];
       if (s.goal.kind === 'bed') return 'Va a dormire';
       if (s.goal.kind === 'sleepspot') return 'Cerca un posto per dormire';
       return 'Passeggia';
@@ -106,7 +165,11 @@ function chooseWander(g, s) {
 }
 
 function decide(g, s) {
-  if (wantsSleep(g, s)) return goSleep(g, s);
+  const need = needAction(g, s);
+  const sleepy = wantsSleep(g, s);
+  if (need && (need.ratio >= 1.3 || !sleepy) && goNeed(g, s, need.kind)) return;
+  if (sleepy && s.bladder >= 40 && !(s.cool.toilet > g.clock.t) && goNeed(g, s, 'toilet')) return;
+  if (sleepy) return goSleep(g, s);
   const c = claimTask(g, s);
   if (c) { setPath(s, c.path, { kind: 'task', tid: c.task.id }); if (!c.path.length) arrive(g, s); return; }
   if (!chooseWander(g, s)) s.timer = g.rng.float(1.5, 3);
@@ -121,6 +184,9 @@ function arrive(g, s) {
     if (!t) { s.state = 'idle'; s.timer = 0; return; }
     s.state = 'work'; s.workT = 0;
     const dx = t.x + t.w / 2 - s.x; if (Math.abs(dx) > 0.1) s.facing = dx > 0 ? 1 : -1;
+  } else if (goal.kind === 'need') {
+    if (!s.use) { s.state = 'idle'; s.timer = 0; return; }
+    s.state = 'use'; s.use.t = 0; s.goal = null; return;
   } else if (goal.kind === 'bed') {
     const b = g.buildings.get(goal.bid);
     if (!b) { s.state = 'idle'; return; }
@@ -138,9 +204,10 @@ function move(g, s, dt) {
   if (g.world.pcost[idx] === 0) { // percorso bloccato: ricalcola
     const goal = s.goal; let tgt = null;
     if (goal && goal.kind === 'task') { const t = g.tasks.get(s.task); if (t) tgt = { x: t.x, y: t.y, w: t.w, h: t.h, mode: 'adj' }; }
+    else if (goal && goal.kind === 'need') { const b = g.buildings.get(goal.bid); if (b) tgt = { x: b.x, y: b.y, w: b.w, h: b.h, mode: 'adj' }; }
     else if (goal && goal.kind === 'bed') { const b = g.buildings.get(goal.bid); if (b) tgt = b.def.walk ? { x: b.x, y: b.y, mode: 'tile' } : { x: b.x, y: b.y, w: b.w, h: b.h, mode: 'adj' }; }
     const np = tgt && findPath(g.world, Math.floor(s.x), Math.floor(s.y), tgt);
-    if (np) { s.path = np; s.pi = 0; } else { stopTask(g, s); s.state = 'idle'; s.path = []; s.timer = 0.5; }
+    if (np) { s.path = np; s.pi = 0; } else { stopTask(g, s); releaseUse(g, s); s.state = 'idle'; s.path = []; s.timer = 0.5; }
     return;
   }
   const tx = (idx % W) + 0.5, ty = Math.floor(idx / W) + 0.5;
@@ -156,21 +223,41 @@ function move(g, s, dt) {
 }
 
 export function updateSurvivor(g, s, dt) {
-  const night = g.clock.isNight();
-  // --- bisogni (Fase 1: stanchezza e umore) ---
+  const k = dt / HOUR, sleeping = s.state === 'sleep', working = s.state === 'work';
+  // --- bisogni ---
   let fatRate;
-  if (s.state === 'sleep') { const q = s.sleepQ || 0; fatRate = -(6 + 9 * q); }
-  else if (s.state === 'work') fatRate = 8 * s.fatMul;
+  if (sleeping) { const q = s.sleepQ || 0; fatRate = -(6 + 9 * q); }
+  else if (working) fatRate = 8 * s.fatMul;
   else if (s.state === 'walk') fatRate = 4 * s.fatMul;
   else fatRate = 2.5 * s.fatMul;
-  s.fatigue = Math.max(0, Math.min(100, s.fatigue + (fatRate * dt) / HOUR));
+  s.fatigue = Math.max(0, Math.min(100, s.fatigue + fatRate * k));
+  const m = sleeping ? 0.5 : 1;
+  s.hunger = Math.min(100, s.hunger + (2 + (working ? 0.6 : 0)) * m * k);
+  s.thirst = Math.min(100, s.thirst + (2.6 + (working ? 0.9 : 0)) * m * k);
+  s.bladder = Math.min(100, s.bladder + 9 * m * k);
+  s.hygiene = Math.max(0, s.hygiene - (working ? 1.9 : 1.2) * k);
+  if (s.bladder >= 100 && !sleeping) { // incidente: nessun bagno raggiunto
+    s.bladder = 35; s.hygiene = Math.max(0, s.hygiene - 25); s.comfort -= 8; g.filth += 1;
+    g.warnOnce('toilet', `${s.first} non ha trovato un bagno: servono latrine!`);
+  }
+  // malattia
+  if (!s.sick) { const p = (s.hygiene < 20 ? 0.1 : 0) + (g.filth > 3 ? 0.03 : 0); if (p && g.rng.chance(p * k)) { s.sick = true; s.sickT = 0; g.log(`${s.first} ${s.last} si è ammalato (scarsa igiene).`, 'warn'); } }
+  else { if (s.hygiene > 40) s.sickT += dt; if (s.sickT >= HOUR * 10) { s.sick = false; g.log(`${s.first} ${s.last} è guarito.`, 'ok'); } }
+  // salute
+  let drain = 0, cause = '';
+  if (s.thirst >= 100) { drain += 6; cause = 'di sete'; }
+  if (s.hunger >= 100) { drain += 2; cause = cause || 'di fame'; }
+  if (s.sick) { drain += 1.2; cause = cause || 'per malattia'; }
+  if (drain) { s.health -= drain * k; if (s.health <= 0) { s.dead = cause; return; } }
+  else if (s.health < 100 && s.hunger < 70 && s.thirst < 70) s.health = Math.min(100, s.health + (sleeping ? 2.5 : 0.8) * k);
+  // umore
   s.comfort *= 1 - Math.min(1, dt * 0.004);
   let target = 60 + s.comfort + (s.fatigue > 75 ? -14 : s.fatigue < 35 ? 6 : 0);
+  if (s.hunger > 60) target -= 12; if (s.thirst > 60) target -= 15; if (s.hygiene < 30) target -= 8; if (s.sick) target -= 10;
   for (const t of s.traits) if (TRAITS_MOOD[t]) target += TRAITS_MOOD[t];
   if (g.weather.precip > 0.4 && !s.inside) target -= 5;
   s.mood += (target - s.mood) * Math.min(1, dt * 0.03);
   s.mood = Math.max(0, Math.min(100, s.mood));
-  if (s.health < 100 && s.state === 'sleep') s.health = Math.min(100, s.health + dt * 0.05);
 
   switch (s.state) {
     case 'idle':
@@ -179,18 +266,25 @@ export function updateSurvivor(g, s, dt) {
     case 'walk': {
       // un compito sparito durante il cammino
       if (s.goal && s.goal.kind === 'task' && !g.tasks.has(s.task)) { s.task = null; s.state = 'idle'; s.path = []; s.timer = 0; break; }
-      if (s.goal && s.goal.kind === 'wander' && wantsSleep(g, s)) { s.state = 'idle'; s.path = []; s.timer = 0; break; }
+      if (s.goal && s.goal.kind === 'wander' && (wantsSleep(g, s) || needAction(g, s))) { s.state = 'idle'; s.path = []; s.timer = 0; break; }
       move(g, s, dt); break;
     }
     case 'work': {
       const t = g.tasks.get(s.task);
       if (!t) { s.state = 'idle'; s.task = null; s.timer = 0; break; }
-      if (wantsSleep(g, s)) { releaseWorker(g, s); s.state = 'idle'; s.timer = 0; break; }
+      if (wantsSleep(g, s) || needAction(g, s, 1.18)) { releaseWorker(g, s); s.state = 'idle'; s.timer = 0; break; }
       s.workT = (s.workT || 0) + dt;
       applyWork(g, s, t, dt);
       break;
     }
+    case 'use': {
+      const u = s.use; if (!u) { s.state = 'idle'; s.timer = 0; break; }
+      if (u.bid && !g.buildings.has(u.bid)) { releaseUse(g, s); s.state = 'idle'; s.timer = 0; break; }
+      u.t += dt; if (u.t >= DUR[u.kind]) finishUse(g, s);
+      break;
+    }
     case 'sleep':
+      if (s.thirst >= 90 || s.hunger >= 90 || s.bladder >= 96) { wakeUp(g, s); break; }
       if (!g.clock.isNight() && s.fatigue <= 15) wakeUp(g, s);
       else if (g.clock.hour >= 5.5 && g.clock.hour < 21 && s.fatigue <= 15) wakeUp(g, s);
       break;

@@ -19,5 +19,19 @@ export function costHtml(cost, stock) {
 export function bar(label, value, cls = '') {
   const v = Math.max(0, Math.min(100, value));
   if (cls === 'hp') cls = v > 60 ? '' : v > 30 ? 'warn' : 'hp';
+  else if (cls === 'need') cls = v < 40 ? '' : v < 70 ? 'warn' : 'hp';
   return `<div class="statbar ${cls}"><span class="sl">${label}</span><div class="sb"><i style="width:${v}%"></i></div><span class="sv">${Math.round(v)}</span></div>`;
 }
+
+// Finestre di conferma/avviso dentro la pagina (confirm/alert non sono disponibili nelle pagine pubblicate)
+export function ask(text, onYes, { yes = 'Conferma', no = 'Annulla' } = {}) {
+  const root = document.getElementById('app') || document.body;
+  const ov = h('div', { class: 'askov' });
+  const close = () => ov.remove();
+  ov.append(h('div', { class: 'askbox' }, h('p', {}, text),
+    h('div', { class: 'cbtns' },
+      h('button', { class: 'cbtn', onclick: close }, no),
+      onYes ? h('button', { class: 'cbtn pri', onclick: () => { close(); onYes(); } }, yes) : null)));
+  root.append(ov);
+}
+export const notice = (text) => ask(text, null, { no: 'OK' });

@@ -3,6 +3,7 @@ import { HW, HH } from './camera.js';
 import { OBJ } from '../data/buildings.js';
 import { PROFESSIONS, SKIN, HAIR } from '../data/people.js';
 import { hash2 } from '../core/util.js';
+import { CROPS } from '../data/crops.js';
 
 const X = (gx, gy) => (gx - gy) * HW;
 const Y = (gx, gy, z = 0) => (gx + gy) * HH - z;
@@ -294,19 +295,87 @@ function drawCampfire(ctx, b, env, t) {
   flame('#e0561c', 8, 26, 0); flame('#f5a62a', 5.5, 19, 0); flame('#ffe28a', 3, 11, 0);
 }
 function drawGarden(ctx, b, env, t) {
-  const { x, y, w, h } = b;
+  const { x, y, w, h } = b; const f = b.field; const crop = f && f.crop ? CROPS[f.crop] : null;
+  const wet = f ? f.water : 0.5;
+  const soilDry = [107, 78, 46], soilWet = [64, 44, 28];
+  const mixc = (k) => `rgb(${soilDry[0] + (soilWet[0] - soilDry[0]) * k | 0},${soilDry[1] + (soilWet[1] - soilDry[1]) * k | 0},${soilDry[2] + (soilWet[2] - soilDry[2]) * k | 0})`;
   Q(ctx, '#7a5a36', 'rgba(0,0,0,.35)', [x, y, 0], [x + w, y, 0], [x + w, y + h, 0], [x, y + h, 0]);
-  Q(ctx, '#5b4128', null, [x + 0.08, y + 0.08, 0.5], [x + w - 0.08, y + 0.08, 0.5], [x + w - 0.08, y + h - 0.08, 0.5], [x + 0.08, y + h - 0.08, 0.5]);
-  const sprout = env.season === 3 ? '#d8dee0' : env.season === 2 ? '#a89a3c' : '#5aa03c';
-  for (let r = 0; r < h; r++) {
-    L(ctx, '#46321d', 2.2, [x + 0.12, y + r + 0.5, 1], [x + w - 0.12, y + r + 0.5, 1]);
-    for (let k = 0; k < w * 3; k++) {
-      const gx = x + 0.2 + k / 3, gy = y + r + 0.5; const px = X(gx, gy), py = Y(gx, gy, 1);
-      ctx.strokeStyle = sprout; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - 2.5, py - 4.5); ctx.moveTo(px, py); ctx.lineTo(px + 2.5, py - 5); ctx.stroke();
+  Q(ctx, mixc(wet), null, [x + 0.08, y + 0.08, 0.5], [x + w - 0.08, y + 0.08, 0.5], [x + w - 0.08, y + h - 0.08, 0.5], [x + 0.08, y + h - 0.08, 0.5]);
+  const stage = f ? f.stage : 'growing', g = f ? f.growth : 0.5;
+  if (stage === 'empty') {   // terra incolta: zolle
+    ctx.fillStyle = 'rgba(40,28,16,.45)';
+    for (let k = 0; k < w * h * 2; k++) { const gx = x + 0.2 + hash2(b.x + k, b.y, 8) * (w - 0.4), gy = y + 0.2 + hash2(b.x, b.y + k, 9) * (h - 0.4); ctx.beginPath(); ctx.ellipse(X(gx, gy), Y(gx, gy, 1), 3.2, 1.6, 0, 0, 7); ctx.fill(); }
+  } else {
+    for (let r = 0; r < h; r++) {
+      L(ctx, '#3c2a18', 2.6, [x + 0.12, y + r + 0.5, 1], [x + w - 0.12, y + r + 0.5, 1]);
+      if (stage === 'prepared') continue;
+      for (let k = 0; k < w * 3; k++) {
+        const gx = x + 0.2 + k / 3, gy = y + r + 0.5; const px = X(gx, gy), py = Y(gx, gy, 1);
+        if (g < 0.12) { ctx.fillStyle = '#c8b07a'; ctx.fillRect(px - 1, py - 1, 1.6, 1.2); continue; }
+        const sc = 0.3 + 0.7 * g, ripe = stage === 'ready';
+        const leaf = ripe ? '#7aa83c' : f.water <= 0.2 ? '#a8b04a' : f.blight ? '#8a8a3a' : '#4fa03a';
+        ctx.strokeStyle = leaf; ctx.lineWidth = 1.5;
+        const sw = Math.sin(t * 1.6 + k + r) * 0.8 * g;
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - 3 * sc + sw, py - 8 * sc); ctx.moveTo(px, py); ctx.lineTo(px + 3 * sc + sw, py - 9 * sc); ctx.moveTo(px, py); ctx.lineTo(px + sw * 0.5, py - 11 * sc); ctx.stroke();
+        if (ripe && crop) { ctx.fillStyle = crop.color; ctx.beginPath(); ctx.arc(px + 2, py - 5, 2.2, 0, 7); ctx.arc(px - 2, py - 7, 2, 0, 7); ctx.fill(); }
+        else if (f.blight && k % 3 === 0) { ctx.fillStyle = '#6a4a2a'; ctx.fillRect(px - 1, py - 5, 2, 2); }
+      }
     }
   }
-  // bordo in assi
   L(ctx, '#a07a4a', 1.6, [x, y + h, 1.5], [x + w, y + h, 1.5]); L(ctx, '#8a6a3e', 1.6, [x + w, y, 1.5], [x + w, y + h, 1.5]);
+  if (stage === 'growing' && f.water <= 0.2) { ctx.font = '700 13px sans-serif'; ctx.fillText('💧', X(x + w / 2, y + h / 2) - 7, Y(x + w / 2, y + h / 2, 14)); }
+  if (stage === 'ready') { ctx.font = '700 14px sans-serif'; ctx.fillText(crop ? crop.icon : '🌾', X(x + w / 2, y + h / 2) - 8, Y(x + w / 2, y + h / 2, 16)); }
+}
+function drawWell(ctx, b, env, t) {
+  const x = b.x, y = b.y;
+  shadowQuad(ctx, x + 0.05, y + 0.05, 0.9, 0.9, 0.22);
+  box(ctx, x + 0.1, y + 0.1, 0.8, 0.8, 0, 9, '#9a9a94', '#85857f', '#6b6b66', 'rgba(0,0,0,.35)');
+  Q(ctx, '#2f6a8a', null, [x + 0.22, y + 0.22, 9.2], [x + 0.78, y + 0.22, 9.2], [x + 0.78, y + 0.78, 9.2], [x + 0.22, y + 0.78, 9.2]);
+  L(ctx, '#6e5232', 3, [x + 0.12, y + 0.88, 9], [x + 0.12, y + 0.88, 30]); L(ctx, '#6e5232', 3, [x + 0.88, y + 0.12, 9], [x + 0.88, y + 0.12, 30]);
+  Q(ctx, '#a8603e', 'rgba(0,0,0,.3)', [x + 0.0, y + 0.0, 32], [x + 1.0, y + 0.0, 32], [x + 1.0, y + 1.0, 28], [x + 0.0, y + 1.0, 28]);
+  L(ctx, '#3a2a1a', 1, [x + 0.5, y + 0.5, 30], [x + 0.5, y + 0.5, 15]); box(ctx, x + 0.43, y + 0.43, 0.14, 0.14, 11, 16, '#8d6a43', '#7a5a38', '#5e4428');
+}
+function drawCistern(ctx, b, env) {
+  const { x, y } = b;
+  shadowQuad(ctx, x, y, 2, 2, 0.22);
+  box(ctx, x + 0.1, y + 0.1, 1.8, 1.8, 0, 16, '#7d8b94', '#6a7880', '#55626a', 'rgba(0,0,0,.4)');
+  Q(ctx, '#2f6a8a', 'rgba(0,0,0,.3)', [x + 0.2, y + 0.2, 16.2], [x + 1.8, y + 0.2, 16.2], [x + 1.8, y + 1.8, 16.2], [x + 0.2, y + 1.8, 16.2]);
+  for (let k = 1; k < 4; k++) L(ctx, 'rgba(0,0,0,.25)', 0.8, [x + 0.1, y + 1.9, k * 4], [x + 1.9, y + 1.9, k * 4]);
+  box(ctx, x + 1.6, y + 1.9, 0.14, 0.14, 0, 9, '#555', '#444', '#333');
+}
+function drawKitchenWood(ctx, b, env, t) {
+  const { x, y, w, h } = b; const H = 26;
+  shadowQuad(ctx, x, y, w, h, 0.22);
+  Q(ctx, '#5a4a38', null, [x, y, 0], [x + w, y, 0], [x + w, y + h, 0], [x, y + h, 0]);
+  for (const [px, py] of [[0.05, 0.05], [w - 0.15, 0.05], [0.05, h - 0.15], [w - 0.15, h - 0.15]]) box(ctx, x + px, y + py, 0.1, 0.1, 0, H, '#8d6a43', '#7a5a38', '#5e4428');
+  box(ctx, x + 0.2, y + 0.2, 1.1, 0.7, 0, 11, '#5a5d60', '#4a4d50', '#3a3d40', 'rgba(0,0,0,.4)');
+  box(ctx, x + 0.4, y + 0.3, 0.12, 0.12, 11, 34, '#3a3d40', '#34373a', '#2a2d30');
+  box(ctx, x + 1.5, y + 1.0, 1.3, 0.55, 0, 8, '#b8895a', '#9a7648', '#7e5f38', 'rgba(0,0,0,.3)');
+  ctx.fillStyle = '#2b2b2b'; ctx.beginPath(); ctx.ellipse(X(x + 0.8, y + 0.55), Y(x + 0.8, y + 0.55, 12), 6, 3, 0, 0, 7); ctx.fill();
+  gable(ctx, x, y, w, h, H, H + 10, 'x', '#a8603e', '#8a4c30', '#6e5232', 0.15);
+  for (let k = 0; k < 3; k++) { const ph = (t * 0.5 + k / 3) % 1; ctx.fillStyle = `rgba(200,200,200,${0.35 * (1 - ph)})`; ctx.beginPath(); ctx.arc(X(x + 0.45, y + 0.35) + ph * 6, Y(x + 0.45, y + 0.35, 38 + ph * 24), 3 + ph * 5, 0, 7); ctx.fill(); }
+}
+function drawBathroom(ctx, b, env) {
+  const { x, y, w, h } = b; const H = 26;
+  shadowQuad(ctx, x, y, w, h);
+  box(ctx, x, y, w, h, 0, H, '#cfd4d6', '#b8bec0', '#9ea5a8', 'rgba(0,0,0,.3)');
+  plankLines(ctx, 'L', x, y, w, h, 0, H, 6, 'rgba(0,0,0,.15)');
+  face(ctx, 'L', x, y, w, h, 0.12, 0.4, 0, 19, '#4f7a96'); face(ctx, 'L', x, y, w, h, 0.6, 0.88, 0, 19, '#4f7a96');
+  face(ctx, 'R', x, y, w, h, 0.3, 0.7, 10, 20, env.night ? '#ffd27a' : '#7a95a2');
+  Q(ctx, '#7a8a92', 'rgba(0,0,0,.3)', [x - 0.1, y - 0.1, H], [x + w + 0.1, y - 0.1, H], [x + w + 0.1, y + h + 0.1, H - 3], [x - 0.1, y + h + 0.1, H - 3]);
+  L(ctx, '#556', 2, [x + 0.3, y + 0.3, H], [x + 0.3, y + 0.3, H + 10]); ctx.fillStyle = '#7ab0d0'; ctx.fillRect(X(x + 0.3, y + 0.3) - 3, Y(x + 0.3, y + 0.3, H + 12), 6, 2.5);
+}
+function drawPrefab(ctx, b, env) {
+  const { x, y, w, h } = b; const axis = w >= h ? 'x' : 'y'; const H = 28;
+  shadowQuad(ctx, x, y, w, h);
+  const lit = env.night ? '#ffd27a' : '#7a95a2';
+  box(ctx, x, y, w, h, 0, H, '#e6e8e4', '#d2d5d0', '#b2b6b0', 'rgba(0,0,0,.3)');
+  for (let k = 1; k < w * 2; k++) L(ctx, 'rgba(0,0,0,.12)', 0.7, [x + k / 2, y + h, 0], [x + k / 2, y + h, H]);
+  const df = b.rot === 1 ? 'R' : 'L', of = df === 'L' ? 'R' : 'L';
+  face(ctx, df, x, y, w, h, 0.44, 0.56, 0, 19, '#4a5560');
+  for (const u of [0.1, 0.24, 0.68, 0.82]) face(ctx, df, x, y, w, h, u, u + 0.1, 10, 21, lit, '#3a4550');
+  for (const u of [0.2, 0.6]) face(ctx, of, x, y, w, h, u, u + 0.2, 10, 21, lit, '#3a4550');
+  gable(ctx, x, y, w, h, H, H + 8, axis, '#6c7a86', '#56626c', '#d2d5d0', 0.2);
 }
 function drawRoad(ctx, b) {
   const x = b.x, y = b.y;
@@ -353,10 +422,10 @@ function drawGate(ctx, b, env) {
   leaf(0.1, 0.5); leaf(0.5, 0.9);
 }
 
-const DRAW = { shack: drawShack, house_wood: drawHouse, tent: drawTent, bedroll: drawBedroll, storage: drawStorage, storage_large: drawStorageLarge, storage_basic: drawStorageBasic, kitchen_basic: drawKitchen, latrine: drawLatrine, campfire: drawCampfire, garden: drawGarden, road: drawRoad, fence_wood: drawFence, gate_wood: drawGate };
+const DRAW = { well: drawWell, cistern: drawCistern, kitchen_wood: drawKitchenWood, bathroom: drawBathroom, house_prefab: drawPrefab, shack: drawShack, house_wood: drawHouse, tent: drawTent, bedroll: drawBedroll, storage: drawStorage, storage_large: drawStorageLarge, storage_basic: drawStorageBasic, kitchen_basic: drawKitchen, latrine: drawLatrine, campfire: drawCampfire, garden: drawGarden, road: drawRoad, fence_wood: drawFence, gate_wood: drawGate };
 export function drawBuildingSprite(ctx, b, env, t) { const f = DRAW[b.type]; if (f) f(ctx, b, env, t); }
 // altezza approssimativa dello sprite (per il reveal dei cantieri)
-export function spriteHeight(b) { return { shack: 44, house_wood: 56, tent: 28, storage: 26, storage_large: 46, storage_basic: 30, kitchen_basic: 48, latrine: 28, campfire: 24, garden: 8, fence_wood: 20, gate_wood: 26, road: 2, bedroll: 4 }[b.type] || 30; }
+export function spriteHeight(b) { return { well: 34, cistern: 22, kitchen_wood: 52, bathroom: 40, house_prefab: 52, shack: 44, house_wood: 56, tent: 28, storage: 26, storage_large: 46, storage_basic: 30, kitchen_basic: 48, latrine: 28, campfire: 24, garden: 8, fence_wood: 20, gate_wood: 26, road: 2, bedroll: 4 }[b.type] || 30; }
 
 export function drawScaffold(ctx, b) {
   const { x, y, w, h } = b; if (b.def.flat || b.def.kind === 'fence' || b.def.kind === 'road') return;
@@ -403,6 +472,9 @@ export function drawSurvivor(ctx, s, t, opts = {}) {
     ctx.fillStyle = opts.tool === 'hammer' ? '#7a7a7a' : '#9a9a9a'; const ex = hx + 4 + sw * 3, ey = hy - 8 + sw * 2;
     if (opts.tool === 'axe' || opts.tool === 'pick') { ctx.fillRect(ex - 3, ey - 1.5, 6, 3); } else if (opts.tool === 'hammer') ctx.fillRect(ex - 2.5, ey - 2, 5, 3.5); else ctx.fillRect(ex - 2, ey - 1, 4, 4);
   }
+  // fumetto bisogno / malattia
+  if (s.state === 'use' && s.use) { ctx.save(); ctx.scale(s.facing, 1); ctx.font = '12px sans-serif'; ctx.textAlign = 'center'; ctx.fillText({ eat: '🍲', drink: '💧', toilet: '🚽', wash: '🧼' }[s.use.kind] || '', 0, -32 - bob); ctx.textAlign = 'left'; ctx.restore(); }
+  else if (s.sick) { ctx.save(); ctx.scale(s.facing, 1); ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('🤢', 0, -31 - bob); ctx.textAlign = 'left'; ctx.restore(); }
   // testa
   ctx.fillStyle = skin; ctx.beginPath(); ctx.arc(0, -21 - bob, 4.3, 0, 7); ctx.fill();
   ctx.fillStyle = hair; ctx.beginPath();

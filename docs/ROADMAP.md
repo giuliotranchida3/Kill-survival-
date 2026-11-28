@@ -3,7 +3,7 @@
 | Fase | Contenuto | Stato |
 |---|---|---|
 | 1 | Mappa, visuale, controlli, orto iniziale, superstiti, costruzione, salvataggi, menu | **Fatta** (vedi FASE1.md) |
-| 2 | Agricoltura, acqua, cucina, bagni, abitazioni, risorse (fame, sete, igiene) | da fare |
+| 2 | Agricoltura, acqua, cucina, bagni, abitazioni, risorse (fame, sete, igiene) | **Fatta** (vedi FASE2.md; allevamento e filiere trasformazione rimandati) |
 | 3 | Abilità, assegnazione lavori, turni, routine quotidiane, insegnare professioni | da fare |
 | 4 | Recinzioni come difesa, zombie, mostri, malviventi, torri, munizioni | da fare |
 | 5 | Esplorazione, spedizioni, espansione territoriale | da fare |

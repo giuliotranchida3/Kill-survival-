@@ -5,7 +5,7 @@ import { Renderer } from './render/renderer.js';
 import { Controller } from './ui/controller.js';
 import { HUD } from './ui/hud.js';
 import { Panels } from './ui/panels.js';
-import { h, $ } from './ui/dom.js';
+import { h, $, ask, notice } from './ui/dom.js';
 import { saveGame, loadGame, lastSlot, loadSettings, saveSettings, listSaves } from './core/save.js';
 
 const canvas = $('#game');
@@ -46,6 +46,7 @@ addEventListener('resize', resize); resize();
 function startGame(g, fresh) {
   app.game = g; app.mode = 'game'; app.paused = false; app.lastSave = performance.now();
   app.ctrl.setGame(g); view.selection = null;
+  g.bus.on('over', () => app.panels.open('Fine della partita', h('div', { class: 'menulist' }, h('p', {}, 'Tutti i superstiti sono morti. La comunità si è estinta.'), h('button', { class: 'mbtn pri', onclick: () => app.toMenu() }, '🏠 Menu principale'))));
   g.bus.on('log', (l) => { if (l.kind !== 'info' || app.settings.toasts) app.hud.toast(l.text, l.kind); });
   $('#menu').hidden = true; $('#hud').hidden = false; app.panels.close();
   const c = g.world.center; cam.zoom = Math.max(0.9, Math.min(1.6, cam.w / 520)); cam.centerOnGrid(c.x, c.y);
@@ -53,7 +54,7 @@ function startGame(g, fresh) {
   if (fresh) setTimeout(() => app.hud.toast('Tocca un superstite o un edificio per i dettagli. Usa 🔨 Costruisci e 🪓 Dissoda.', 'info'), 600);
 }
 app.newGame = (name, seed) => startGame(Game.create({ name: name || 'Nuova Comunità', seed: seed || undefined }), true);
-app.loadSlot = (slot) => { const g = loadGame(slot); if (!g) { alert('Salvataggio non valido o mancante.'); return; } startGame(g, false); app.hud.toast('Partita caricata', 'ok'); };
+app.loadSlot = (slot) => { const g = loadGame(slot); if (!g) { notice('Salvataggio non valido o mancante.'); return; } startGame(g, false); app.hud.toast('Partita caricata', 'ok'); };
 app.save = (slot = 'auto', quiet = true) => {
   if (!app.game) return; const r = saveGame(app.game, slot); app.lastSave = performance.now();
   if (!quiet) app.hud.toast(r.ok ? 'Partita salvata' : 'Salvataggio non riuscito', r.ok ? 'ok' : 'warn');
@@ -69,7 +70,7 @@ app.openPause = () => {
     h('button', { class: 'mbtn', onclick: () => P.saves({ mode: 'save', back: app.openPause }) }, '💾 Salva partita'),
     h('button', { class: 'mbtn', onclick: () => P.saves({ mode: 'load', back: app.openPause }) }, '📂 Carica partita'),
     h('button', { class: 'mbtn', onclick: () => P.settings({ back: app.openPause }) }, '⚙️ Impostazioni'),
-    h('button', { class: 'mbtn', onclick: () => { if (confirm('Tornare al menu principale? La partita viene salvata automaticamente.')) { app.onPanelClosed = null; app.toMenu(); } } }, '🏠 Menu principale')));
+    h('button', { class: 'mbtn', onclick: () => ask('Tornare al menu principale? La partita viene salvata automaticamente.', () => { app.onPanelClosed = null; app.toMenu(); }, { yes: 'Torna al menu' }) }, '🏠 Menu principale')));
 };
 
 // ---------- menu principale ----------

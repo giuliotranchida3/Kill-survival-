@@ -1,6 +1,7 @@
 import { BUILDINGS, OBJ, OBSTACLES, lvStats, sizeOf } from '../data/buildings.js';
 import { T } from './world.js';
 import { addTask, cancelTasksFor, hasTaskFor } from './tasks.js';
+import { initField } from './farming.js';
 
 function defineDef(b) { Object.defineProperty(b, 'def', { value: BUILDINGS[b.type], enumerable: false, writable: true }); return b; }
 export const attachDef = defineDef;
@@ -57,7 +58,7 @@ export function placeBuilding(g, type, x, y, rot = 0, opts = {}) {
   if (!opts.free) g.stock.spend(def.cost);
   const b = defineDef({
     id: g.nextId++, type, x, y, rot, w: chk.w, h: chk.h, level: opts.level || 0, hp: 0, state: 'site', progress: 0,
-    paid: opts.free ? (opts.paid || {}) : { ...def.cost }, demolish: false, upgrading: false, repairing: false, beds: [], keepHp: opts.hp ?? null, moved: !!opts.moved,
+    paid: opts.free ? (opts.paid || {}) : { ...def.cost }, users: [], demolish: false, upgrading: false, repairing: false, beds: [], keepHp: opts.hp ?? null, moved: !!opts.moved,
   });
   for (const i of chk.bushes) { g.world.obj[i] = 0; }
   g.buildings.set(b.id, b);
@@ -73,6 +74,7 @@ export function completeBuilding(g, b, opts = {}) {
   b.state = 'built'; b.progress = 1; b.level = Math.min(b.level, b.def.lv.length - 1);
   b.hp = b.keepHp ?? opts.hp ?? maxHpOf(b); b.keepHp = null;
   b.beds = new Array(bedsOf(b)).fill(0);
+  if (b.def.field && !b.field) initField(g, b);
   setTiles(g, b, true);
   g.stock.recalcCaps(g.buildings);
   g.assignBeds();
@@ -84,6 +86,8 @@ export function removeBuilding(g, b) {
   for (const s of g.survivors) {
     if (s.inside === b.id) { const p = nearestFree(g, b.x, b.y, 10) || { x: b.x, y: b.y }; s.x = p.x + 0.5; s.y = p.y + 0.5; s.inside = null; if (s.state === 'sleep') s.state = 'idle'; }
     if (s.bed && s.bed.b === b.id) s.bed = null;
+    if (s.use && s.use.bid === b.id) { s.use = null; if (s.state === 'use') { s.state = 'idle'; s.timer = 0; } }
+    if (s.goal && s.goal.kind === 'need' && s.goal.bid === b.id) { s.goal = null; if (s.state === 'walk') { s.state = 'idle'; s.path = []; s.timer = 0; } }
   }
   cancelTasksFor(g, b.id);
   g.buildings.delete(b.id);

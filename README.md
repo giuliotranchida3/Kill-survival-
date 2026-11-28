@@ -16,11 +16,13 @@ Negli strumenti di tracciato (recinzioni, sentieri, dissodamento) 1 dito disegna
 
 ## Test
 ```bash
-npm test             # 36 test sulla simulazione (Node, senza browser)
+npm test             # 36 + 30 test sulla simulazione (Node, senza browser)
+npm run build        # crea dist/rise-of-civilization.html (file unico, giocabile ovunque)
 npm run test:e2e     # test end-to-end con Chromium + Playwright (touch, pinch, salvataggio, layout)
 ```
 
 ## Documentazione
 - [`docs/ARCHITETTURA.md`](docs/ARCHITETTURA.md) — piano tecnico, moduli, regole
 - [`docs/FASE1.md`](docs/FASE1.md) — stato della Fase 1: cosa è completo e cosa manca
+- [`docs/FASE2.md`](docs/FASE2.md) — stato della Fase 2
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — le 8 fasi

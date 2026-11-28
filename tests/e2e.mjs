@@ -116,6 +116,24 @@ t('simulazione continua dopo il caricamento', await ev(() => window.__app.game.c
 await shot('15-reloaded');
 
 
+
+// ---- Fase 2: cibo, acqua, campi ----
+await ev(() => { window.__app.game.speed = 0; window.__app.cam.centerOnGrid(40, 40); window.__app.view.selection = null; });
+const gp = await ev(() => { const { cam, game: g } = window.__app; const b = [...g.buildings.values()].find((q) => q.type === 'garden'); const p = cam.gridToScreen(b.x + b.w / 2, b.y + b.h / 2, 4); return p; });
+await page.touchscreen.tap(gp.x, gp.y); await wait(300);
+t('selezione del campo', await ev(() => { const s = window.__app.view.selection; return s && s.kind === 'building' && window.__app.game.buildings.get(s.id).type === 'garden'; }));
+await ev(() => { const f = [...window.__app.game.buildings.values()].find((q) => q.type === 'garden').field; f.stage = 'empty'; f.growth = 0; });
+await page.click('.cbtn:has-text("Scegli coltura")'); await wait(200); await shot('18-crops');
+await page.click('.prow:has-text("Mais")'); await wait(200);
+t('coltura scelta dal pannello', await ev(() => [...window.__app.game.buildings.values()].find((q) => q.type === 'garden').field.crop) === 'mais');
+t('chip cibo e acqua in HUD', (await page.locator('.chip').count()) >= 6);
+await page.click('.nb:has-text("Comunità")'); await wait(300); await shot('19-community'); 
+t('autonomia scorte mostrata', await page.locator('text=Autonomia delle scorte').count() > 0);
+await page.click('.icon-btn:has-text("✕")');
+await page.click('.nb:has-text("Costruisci")'); await page.click('.tab:has-text("Cibo e acqua")'); await wait(200); await shot('20-build-food');
+t('categoria Cibo e acqua con pozzo e orto', (await page.locator('.bcard:has-text("Pozzo")').count()) > 0 && (await page.locator('.bcard:has-text("Orto")').count()) > 0);
+await page.click('.tab.close');
+
 // ---- gesti multitouch reali (CDP) ----
 await ev(() => { window.__app.game.speed = 0; window.__app.cam.zoom = 1.2; window.__app.cam.centerOnGrid(40, 40); });
 const cdp = await ctx.newCDPSession(page);
